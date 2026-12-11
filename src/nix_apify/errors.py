@@ -19,7 +19,7 @@ EXIT_CODES: dict[int, str] = {
     EXIT_PRICING: "unsupported pricing (not pay-per-event, or platform usage billed to the user)",
     EXIT_DRIFT: "drift: the live Actor (or the profile) differs from its lock",
     EXIT_UPSTREAM: "the upstream run did not end SUCCEEDED",
-    EXIT_FILTER: "the record filter failed closed (nothing published)",
+    EXIT_FILTER: "the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid)",
 }
 
 

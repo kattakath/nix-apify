@@ -15,10 +15,13 @@ def test_registry_exact():
         "int", "float", "bool", "iso8601", "relative_ago", "minutes_to_s",
         "list", "lower", "first", "str",
     }  # fmt: skip
-    assert CALLS == ("coalesce", "const")
-    for call in CALLS:  # a call form is never a pipeline step
+    assert CALLS == ("coalesce", "const", "each")
+    for call in CALLS:  # a bare call name is never a pipeline step
         with pytest.raises(TransformError):
             apply(f"a|{call}", {"a": 1})
+    for head_only in ("coalesce(b)", "const(1)"):  # coalesce/const head a spec; only each() follows a pipe
+        with pytest.raises(TransformError):
+            apply(f"a|{head_only}", {"a": 1})
 
 
 def test_call_then_spaced_pipe():

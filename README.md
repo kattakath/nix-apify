@@ -27,7 +27,8 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   re-checks the live Actor's id and prices before it starts.
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
   fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
-  `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` whose arms are full pipelines, `const(x)`), and
+  `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` whose arms are full pipelines, `const(x)`, and
+  `each(<pipeline>)` after a source to transform every list item, e.g. `tags|each(lower)`), and
   besides raw paths it may read the run itself: `@run.observed_at` (its finish time, also the base of
   `relative_ago`), `@run.id`, `@actor.slug`. The example consumer proves it: three synthetic
   Actors with different shapes normalize to one contract
@@ -109,7 +110,7 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
-| 7 | the record filter failed closed (nothing published) |
+| 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |
 
 ## Development
 

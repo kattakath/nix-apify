@@ -34,7 +34,7 @@ Do not edit. `nix-apify cli spec --format md --check <this file>` fails on drift
 | 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
-| 7 | the record filter failed closed (nothing published) |
+| 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |
 
 ### Global options
 

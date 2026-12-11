@@ -230,17 +230,29 @@ TRANSFORMS: dict[str, Callable] = {
     "str": _str,
 }
 
-# The two CALL forms, which start a spec and are never pipeline steps: `coalesce(arm, ...)` (each arm a
-# full spec) and `const(literal)`.
-CALLS = ("coalesce", "const")
+# The ONE registry of CALL forms (a name followed by parentheses). `coalesce(arm, ...)` (each arm a full
+# spec) and `const(literal)` produce a value, so they HEAD a spec and are never pipeline steps; `each(<pipeline>)`
+# transforms a value, so it is valid only as a chain step after a pipe (`each(str)` alone has no source: refused).
+CALLS = ("coalesce", "const", "each")
+CHAIN_CALLS = ("each",)  # the CALLS that are chain steps; the rest of CALLS head a spec
 _CALL = re.compile(r"^(" + "|".join(CALLS) + r")\(")
+
+
+@dataclass(frozen=True)
+class Each:
+    """`each(<pipeline>)`: the inner chain applied to every item of a list. Nests (`each(each(str))`)."""
+
+    chain: tuple[Step, ...]
+
+
+Step = str | Each  # a TRANSFORMS name, or an each(...) call
 
 
 @dataclass(frozen=True)
 class Spec:
     kind: str  # "path" | "context" | "coalesce" | "const"
     args: tuple[str, ...]  # path: (path,); context: (@name,); const: (literal,); coalesce: ()
-    chain: tuple[str, ...]
+    chain: tuple[Step, ...]
     arms: tuple[Spec, ...] = ()  # coalesce: each arm is a full spec (source + its own pipeline)
 
 
@@ -257,24 +269,50 @@ def _closing(s: str, open_at: int) -> int:
     raise TransformError("unbalanced parentheses")
 
 
-def _split_top(s: str) -> list[str]:
-    """Split on commas outside any nested call: a comma inside parentheses belongs to the inner call."""
+def _split_top(s: str, sep: str = ",") -> list[str]:
+    """Split on `sep` (`,` between coalesce arms, `|` between chain steps) outside any nested call: a
+    separator inside parentheses belongs to the inner call."""
     parts, depth, start = [], 0, 0
     for i, ch in enumerate(s):
         if ch == "(":
             depth += 1
         elif ch == ")":
             depth -= 1
-        elif ch == "," and depth == 0:
+        elif ch == sep and depth == 0:
             parts.append(s[start:i])
             start = i + 1
     parts.append(s[start:])
     return parts
 
 
+def _parse_chain(parts: list[str]) -> tuple[Step, ...]:
+    """Chain steps (already split on top-level pipes): a TRANSFORMS name or an `each(<pipeline>)` call.
+    The inner pipeline of `each` is parsed by this same function, so it validates exactly like a chain."""
+    steps: list[Step] = []
+    for part in parts:
+        name = part.strip()
+        m = _CALL.match(name)
+        if m is None:
+            if name not in TRANSFORMS:
+                raise TransformError(f"unknown transform {name!r}")
+            steps.append(name)
+            continue
+        kind = m.group(1)
+        if kind not in CHAIN_CALLS:
+            raise TransformError(f"{kind}() heads a spec; it is not a pipeline step")
+        close = _closing(name, m.end() - 1)
+        if name[close + 1 :].strip():
+            raise TransformError(f"unexpected text after {kind}(...)")
+        inner = name[m.end() : close]
+        if not inner.strip():
+            raise TransformError(f"{kind}() needs a pipeline")
+        steps.append(Each(_parse_chain(_split_top(inner, "|"))))
+    return tuple(steps)
+
+
 def parse_spec(spec: str) -> Spec:
-    """Parse `path|t1|t2`, `coalesce(arm,arm..)|t..` (each arm a full spec), `const(x)|t..`;
-    TransformError if malformed."""
+    """Parse `path|t1|t2`, `coalesce(arm,arm..)|t..` (each arm a full spec), `const(x)|t..`; a chain step is
+    a transform name or `each(<pipeline>)`. TransformError if malformed."""
     if not isinstance(spec, str) or not spec.strip():
         raise TransformError("empty spec")
     text = spec.strip()
@@ -282,11 +320,15 @@ def parse_spec(spec: str) -> Spec:
     m = _CALL.match(text)
     if m:
         kind = m.group(1)
+        if kind in CHAIN_CALLS:
+            raise TransformError(
+                f"{kind}() is a pipeline step after a source (`path|{kind}(...)`), not a source"
+            )
         close = _closing(text, m.end() - 1)
         inner, rest = text[m.end() : close], text[close + 1 :].lstrip()  # `coalesce(a, b) |lower` too
         if rest and not rest.startswith("|"):
             raise TransformError(f"unexpected text after {kind}(...)")
-        chain = rest[1:].split("|") if rest else []
+        chain = _split_top(rest[1:], "|") if rest else []
         if kind == "const":
             if not inner.strip():
                 raise TransformError("const() needs a value")
@@ -298,7 +340,7 @@ def parse_spec(spec: str) -> Spec:
                 raise TransformError("coalesce() needs non-empty arms")
             args, arms = (), tuple(parse_spec(p) for p in parts)
     else:
-        head, *chain = text.split("|")
+        head, *chain = _split_top(text, "|")
         kind, args = "path", (head.strip(),)
         if args[0].startswith("@"):
             if args[0] not in CONTEXT_SOURCES:
@@ -310,11 +352,7 @@ def parse_spec(spec: str) -> Spec:
             raise TransformError(f"malformed source {head.strip()!r}")
         elif not all(args[0].split(".")):
             raise TransformError(f"malformed source path {head.strip()!r}")
-    names = tuple(c.strip() for c in chain)
-    for name in names:
-        if name not in TRANSFORMS:
-            raise TransformError(f"unknown transform {name!r}")
-    return Spec(kind, args, names, arms)
+    return Spec(kind, args, _parse_chain(chain), arms)
 
 
 def validate_spec(spec: str) -> None:
@@ -380,11 +418,20 @@ def _evaluate(s: Spec, item: dict, run: RunContext | None) -> Any:
         value = CONTEXT_SOURCES[s.args[0]](run)
     else:
         value = get_path(item, s.args[0])
-    for name in s.chain:
+    return _run_chain(value, s.chain, run)
+
+
+def _run_chain(value: Any, chain: tuple[Step, ...], run: RunContext | None) -> Any:
+    """A None short-circuits the rest of the chain, so a None `each` item skips its inner pipeline."""
+    for step in chain:
         if value is None:
             return None
-        if name == "relative_ago":
+        if isinstance(step, Each):
+            if not isinstance(value, list):
+                raise TransformError("each: not a list")
+            value = [_run_chain(item, step.chain, run) for item in value]
+        elif step == "relative_ago":
             value = _relative_ago(value, now=run.base if run is not None else None)
         else:
-            value = TRANSFORMS[name](value)
+            value = TRANSFORMS[step](value)
     return value
