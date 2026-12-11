@@ -142,3 +142,49 @@ def test_whole_object_map_covering_dropped_path_refused(tmp_path):
     with pytest.raises(HarnessError) as e:
         load_profile(p)
     assert e.value.code == EXIT_USAGE and "media.videoFileUrl" in e.value.msg
+
+
+# --- I2 / R40: a build pin is a build NUMBER, never a moving tag ----------------------------
+BAD_BUILDS = ["beta", "latest", "stable", " 1.2.3", "1.2.3 ", "1.2.3\n", "1", "1.2.3.4", "v1.2.3", "١.٢.٣"]
+
+
+@pytest.mark.parametrize("value", BAD_BUILDS)
+def test_profile_build_tag_refused(tmp_path, value):
+    with pytest.raises(HarnessError) as e:
+        load_profile(_profile_with(tmp_path, 'build  = "1.2.3"', f"build  = {json.dumps(value)}"))
+    assert e.value.code == EXIT_USAGE and "build" in e.value.msg
+
+
+@pytest.mark.parametrize("value", ["1.2.3", "0.0", "10.20.30"])
+def test_profile_build_number_accepted(tmp_path, value):
+    p = load_profile(_profile_with(tmp_path, 'build  = "1.2.3"', f'build  = "{value}"'))
+    assert p.build == value
+
+
+@pytest.mark.parametrize("value", BAD_BUILDS)
+def test_lock_build_number_tag_refused(tmp_path, value):
+    d = json.loads(LOCK.read_text())
+    d["build_number"] = value
+    p = tmp_path / "l.lock.json"
+    p.write_text(json.dumps(d))
+    with pytest.raises(HarnessError) as e:
+        load_lock(p)
+    assert e.value.code == EXIT_USAGE and "build" in e.value.msg
+
+
+@pytest.mark.parametrize("value", ["1.2.3", "0.0"])
+def test_lock_build_number_accepted(tmp_path, value):
+    d = json.loads(LOCK.read_text())
+    d["build_number"] = value
+    p = tmp_path / "l.lock.json"
+    p.write_text(json.dumps(d))
+    assert load_lock(p).build_number == value
+
+
+def test_build_pattern_one_source():
+    from nix_apify.config import schema_path
+    from nix_apify.profile import BUILD_RE
+
+    profile = json.loads(schema_path("actor-profile.v1.json").read_text())["properties"]["build"]
+    lock = json.loads(schema_path("actor-lock.v1.json").read_text())["properties"]["build_number"]
+    assert profile["pattern"] == lock["pattern"] == "^" + BUILD_RE.pattern + "$"

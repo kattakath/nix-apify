@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,6 +59,16 @@ def _validate(raw: Any, schema_name: str, label: str) -> None:
         raise HarnessError(EXIT_USAGE, f"{label}: {where}: {e.message}")
 
 
+# A pinned build NUMBER, never a moving tag (R40). The schemas carry the same pattern (a test keeps them
+# equal); this fullmatch also refuses what `re.search` lets through (a trailing newline).
+BUILD_RE = re.compile(r"[0-9]+\.[0-9]+(\.[0-9]+)?")
+
+
+def _pinned(value: str, label: str) -> None:
+    if not BUILD_RE.fullmatch(value):
+        raise HarnessError(EXIT_USAGE, f"{label} must be a build number N.N or N.N.N, never a tag")
+
+
 def _read(path: Path, parse, kind: str):
     try:
         return parse(path.read_text(encoding="utf-8"))
@@ -92,8 +103,7 @@ def load_profile(path: Path) -> Profile:
     path = Path(path)
     raw = _read(path, tomllib.loads, "TOML")
     _validate(raw, "actor-profile.v1.json", path.name)
-    if raw["build"].strip().lower() == "latest":
-        raise HarnessError(EXIT_USAGE, f'{path.name}: build must be pinned, never "latest"')
+    _pinned(raw["build"], f"{path.name}: build")
     mapping = dict(raw["map"])
     drop = list(mapping.pop("drop", {}).get("fields", []))
     inp = raw["input"]
@@ -117,6 +127,7 @@ def load_lock(path: Path) -> Lock:
     path = Path(path)
     raw = _read(path, json.loads, "JSON")
     _validate(raw, "actor-lock.v1.json", path.name)
+    _pinned(raw["build_number"], f"{path.name}: build_number")
     return Lock(
         **{
             **raw,

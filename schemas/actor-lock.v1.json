@@ -12,7 +12,7 @@
   "properties": {
     "actor_id": { "type": "string", "minLength": 1 },
     "actor": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
-    "build_number": { "type": "string", "minLength": 1 },
+    "build_number": { "description": "The pinned build NUMBER (N.N or N.N.N), never a tag.", "type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
     "build_id": { "type": "string", "minLength": 1 },
     "pricing_model": { "type": "string", "minLength": 1 },
     "events": {

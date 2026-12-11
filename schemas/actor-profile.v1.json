@@ -8,7 +8,7 @@
   "required": ["actor", "build", "record", "cost", "input", "map"],
   "properties": {
     "actor": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
-    "build": { "type": "string", "minLength": 1 },
+    "build": { "description": "A pinned build NUMBER (N.N or N.N.N), never a tag such as latest or beta.", "type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
     "record": { "type": "string", "minLength": 1 },
     "cost": {
       "type": "object",
