@@ -1,8 +1,10 @@
-"""Declarative mapping: `path|t1|t2`, `coalesce(a|t, b)` (arms are full pipelines), `const(x)`.
+"""Declarative mapping: `path|t1|t2`, `coalesce(a|t, b)` and `concat(a, b|t)` (arms are full pipelines),
+`const(x)`.
 Pure functions, stdlib only."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Callable
@@ -230,10 +232,12 @@ TRANSFORMS: dict[str, Callable] = {
     "str": _str,
 }
 
-# The ONE registry of CALL forms (a name followed by parentheses). `coalesce(arm, ...)` (each arm a full
-# spec) and `const(literal)` produce a value, so they HEAD a spec and are never pipeline steps; `each(<pipeline>)`
-# transforms a value, so it is valid only as a chain step after a pipe (`each(str)` alone has no source: refused).
-CALLS = ("coalesce", "const", "each")
+# The ONE registry of CALL forms (a name followed by parentheses). `coalesce(arm, ...)`, `concat(arm, ...)`
+# (each arm a full spec) and `const(literal)` produce a value, so they HEAD a spec and are never pipeline
+# steps; `each(<pipeline>)` transforms a value, so it is valid only as a chain step after a pipe (`each(str)`
+# alone has no source: refused).
+CALLS = ("coalesce", "concat", "const", "each")
+ARM_CALLS = ("coalesce", "concat")  # the CALLS whose arguments are arms, each a full spec
 CHAIN_CALLS = ("each",)  # the CALLS that are chain steps; the rest of CALLS head a spec
 _CALL = re.compile(r"^(" + "|".join(CALLS) + r")\(")
 
@@ -250,10 +254,10 @@ Step = str | Each  # a TRANSFORMS name, or an each(...) call
 
 @dataclass(frozen=True)
 class Spec:
-    kind: str  # "path" | "context" | "coalesce" | "const"
-    args: tuple[str, ...]  # path: (path,); context: (@name,); const: (literal,); coalesce: ()
+    kind: str  # "path" | "context" | "coalesce" | "concat" | "const"
+    args: tuple[str, ...]  # path: (path,); context: (@name,); const: (literal,); coalesce/concat: ()
     chain: tuple[Step, ...]
-    arms: tuple[Spec, ...] = ()  # coalesce: each arm is a full spec (source + its own pipeline)
+    arms: tuple[Spec, ...] = ()  # coalesce/concat: each arm is a full spec (source + its own pipeline)
 
 
 def _closing(s: str, open_at: int) -> int:
@@ -337,7 +341,7 @@ def parse_spec(spec: str) -> Spec:
         else:
             parts = [p.strip() for p in _split_top(inner)]
             if not all(parts):
-                raise TransformError("coalesce() needs non-empty arms")
+                raise TransformError(f"{kind}() needs non-empty arms")
             args, arms = (), tuple(parse_spec(p) for p in parts)
     else:
         head, *chain = _split_top(text, "|")
@@ -360,13 +364,13 @@ def validate_spec(spec: str) -> None:
 
 
 def _paths(s: Spec) -> list[str]:
-    if s.kind == "coalesce":
+    if s.kind in ARM_CALLS:
         return [p for arm in s.arms for p in _paths(arm)]
     return list(s.args) if s.kind == "path" else []
 
 
 def source_paths(spec: str) -> list[str]:
-    """The raw-item paths a spec reads, every coalesce arm included (const and `@run.*`/`@actor.*`
+    """The raw-item paths a spec reads, every coalesce/concat arm included (const and `@run.*`/`@actor.*`
     read none)."""
     return _paths(parse_spec(spec))
 
@@ -412,6 +416,8 @@ def _evaluate(s: Spec, item: dict, run: RunContext | None) -> Any:
             value = _evaluate(arm, item, run)
             if value is not None:
                 break
+    elif s.kind == "concat":
+        value = _concat([_evaluate(arm, item, run) for arm in s.arms])  # an arm's error rejects
     elif s.kind == "context":
         if run is None:
             raise TransformError(f"{s.args[0]}: no run context")
@@ -419,6 +425,23 @@ def _evaluate(s: Spec, item: dict, run: RunContext | None) -> Any:
     else:
         value = get_path(item, s.args[0])
     return _run_chain(value, s.chain, run)
+
+
+def _concat(results: list[Any]) -> list[Any] | None:
+    """The union of the arms' results in arm order: a list contributes its items, any other non-null value
+    (a scalar, "", a dict) itself; null and [] contribute nothing. The first occurrence of a value wins,
+    compared as canonical JSON (dicts by value; 1, 1.0 and true stay distinct). Nothing at all -> null."""
+    out: list[Any] = []
+    seen: set[str] = set()
+    for result in results:
+        if result is None:
+            continue
+        for value in result if isinstance(result, list) else [result]:
+            key = json.dumps(value, sort_keys=True, ensure_ascii=False)
+            if key not in seen:
+                seen.add(key)
+                out.append(value)
+    return out or None
 
 
 def _run_chain(value: Any, chain: tuple[Step, ...], run: RunContext | None) -> Any:

@@ -29,7 +29,9 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   re-checks the live Actor's id and prices before it starts.
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
   fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
-  `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` whose arms are full pipelines, `const(x)`, and
+  `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` (the first arm that is not null, so `[]` and
+  `""` count as values), `concat(a,b|t)` (the arms' lists and scalars unioned in order, duplicates
+  dropped, null and `[]` skipped), both with arms that are full pipelines, `const(x)`, and
   `each(<pipeline>)` after a source to transform every list item, e.g. `tags|each(lower)`), and
   besides raw paths it may read the run itself: `@run.observed_at` (its finish time, also the base of
   `relative_ago`), `@run.id`, `@actor.slug`. The example consumer proves it: three synthetic
