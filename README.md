@@ -17,9 +17,10 @@ Store Actors on Apify are cheap and capable, but each one returns its own shape:
 seconds here and minutes there, ISO dates or "3 days ago". Paid runs can also overspend quietly when
 nobody pins a build or a cap. nix-apify keeps both problems out of the consumer's code:
 
-- **Hard caps.** Every paid run pins the Actor build and sends `maxTotalChargeUsd`. The projected
-  worst case must fit the per-run cap **and** the month-to-date total must stay under
-  `harness.toml [budget] monthly_usd`, or the run is refused (exit 3) before any spend.
+- **Hard caps.** Every paid run pins the Actor build and sends its per-run cap as
+  `maxTotalChargeUsd`. The projected worst case must fit that cap, **and** the month-to-date total
+  plus the full per-run cap must fit `harness.toml [budget] monthly_usd`, or the run is refused
+  (exit 3) before any spend. A run counts at its cap until its actual charge is known.
 - **Pay-per-event only.** Any other pricing model is refused (exit 4); a lock records the pinned
   build, schemas and prices, and `profile check` reports drift (exit 5).
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small

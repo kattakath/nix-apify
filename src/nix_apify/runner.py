@@ -191,12 +191,14 @@ def run(
     with ledger.locked():  # R26: check -> intent -> start -> `started` is one critical section
         if (hit := reuse()) is not None:  # a concurrent run of this plan may have landed meanwhile
             return hit
+        # R39: the month admits a run at its per-run cap, the bound the server enforces; the projection can
+        # be exceeded by charges outside the profile (one-time or unlisted events) up to that cap
         mtd = ledger.month_to_date(now())
-        if mtd + plan.projected_usd > harness.monthly_usd:
+        if mtd + plan.cap_usd > harness.monthly_usd:
             raise HarnessError(
                 EXIT_COST,
                 f"monthly cap ${harness.monthly_usd:.2f} would be exceeded "
-                f"(spent/committed ${mtd:.5f} + projected ${plan.projected_usd:.5f})",
+                f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f})",
             )
         check_live_prices(api, profile, lock, now())
         intent_id = uuid.uuid4().hex

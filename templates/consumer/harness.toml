@@ -8,7 +8,7 @@ state_env = "MY_ACTORS_STATE"    # ledger and plans: local machine state, outsid
 # token_env defaults to APIFY_TOKEN
 
 [budget]
-monthly_usd = 5.0                # hard: month-to-date charged + projected max must fit
+monthly_usd = 5.0                # hard: month-to-date + each run's cap_usd_per_run must fit
 
 [input]
 knobs = ["query", "limit", "urls"]  # canonical knobs each profile's [input.aliases] maps

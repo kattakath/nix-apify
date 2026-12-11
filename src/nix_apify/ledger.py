@@ -1,7 +1,8 @@
 """Append-only run ledger ($STATE/ledger.jsonl) with an flock that serialises the cap check.
 
-A `started` line carries the projected worst case; a `finished` line fills in the actual.
-Nothing is ever rewritten. Month = UTC month of the `started` line.
+A `starting`/`started` line carries the per-run cap (the server-enforced `maxTotalChargeUsd`) and the
+projection; a `finished` line fills in the actual. Until then the run counts at its CAP, the only
+enforced worst case (R39). Nothing is ever rewritten. Month = UTC month of the `started` line.
 """
 
 from __future__ import annotations
@@ -119,21 +120,22 @@ class Ledger:
         return self._index()[0]
 
     def open_intents(self) -> list[dict[str, Any]]:
-        """Intents with neither a `started` nor a `cancelled` line: a run may exist; counted at projected."""
+        """Intents with neither a `started` nor a `cancelled` line: a run may exist; counted at its cap."""
         return [i["starting"] for i in self._index()[1].values() if not i["resolved"]]
 
     def cost_of(self, run: dict[str, Any]) -> float:
+        """The actual charge once known, else the per-run cap the server enforces (R39)."""
         fin = run["finished"]
         if fin is not None and fin["charged_usd"] is not None:
             return float(fin["charged_usd"])
-        return float(run["started"]["projected_usd"])
+        return float(run["started"]["cap_usd"])
 
     def _costs(self) -> list[tuple[str, str, float]]:
         """(ts, slug, usd) for every run and every dangling intent."""
         runs, intents = self._index()
         out = [(r["started"]["ts"], r["started"]["slug"], self.cost_of(r)) for r in runs.values()]
         out += [
-            (i["starting"]["ts"], i["starting"]["slug"], float(i["starting"]["projected_usd"]))
+            (i["starting"]["ts"], i["starting"]["slug"], float(i["starting"]["cap_usd"]))
             for i in intents.values()
             if not i["resolved"]
         ]

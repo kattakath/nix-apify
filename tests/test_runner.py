@@ -153,13 +153,57 @@ def test_monthly_cap_refuses(plan, profile, lock, harness, api, ledger, stub_api
     assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
 
 
-def test_open_entry_counts_projected(ledger):
+def test_open_entry_counts_cap(ledger):
+    # R39: until `finished` fills the actual, a run counts its server-enforced cap, not its projection
     ledger.append(_started("open1", projected=0.17))
-    assert ledger.month_to_date(NOW) == pytest.approx(0.17)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
     ledger.append(_finished("open1", charged=0.05))
     assert ledger.month_to_date(NOW) == pytest.approx(0.05)
     ledger.append(_started("old", projected=9.0, ts="2026-11-30T23:59:59Z"))
     assert ledger.month_to_date(NOW) == pytest.approx(0.05)  # other month ignored
+
+
+def test_finished_without_charge_counts_cap(ledger):
+    ledger.append(_started("nochg", projected=0.17))
+    ledger.append(_finished("nochg", charged=None))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+
+
+def test_open_intent_counts_cap(ledger):
+    ledger.append(
+        {
+            "event": "starting",
+            "ts": "2026-12-02T00:00:00Z",
+            "intent_id": "a" * 32,
+            "slug": "widget-finder",
+            "plan_hash": "0" * 16,
+            "build": "1.2.3",
+            "projected_usd": 0.17,
+            "cap_usd": 0.5,
+        }
+    )
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+
+
+def test_monthly_check_uses_cap_not_projected(plan, profile, lock, harness, api, ledger, stub_api):
+    # final review I1: MTD 4.6 + projected 0.17 fits $5, but MTD 4.6 + cap 0.5 does not
+    _wire(stub_api)
+    ledger.append(_started("m1", projected=4.6))
+    ledger.append(_finished("m1", charged=4.6))
+    plan = dataclasses.replace(plan, projected_usd=0.17, cap_usd=0.5)
+    assert harness.monthly_usd == 5.0
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_COST and "cap" in e.value.msg
+    assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
+
+
+def test_monthly_check_admits_cap_exactly_at_the_limit(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api)
+    ledger.append(_started("m2", projected=4.5))
+    ledger.append(_finished("m2", charged=4.5))
+    _go(plan, profile, lock, harness, api, ledger)  # 4.5 + 0.5 == 5.0 fits
+    assert len(stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")) == 1
 
 
 def test_price_rise_refuses_exit_5(plan, profile, lock, harness, api, ledger, stub_api):
@@ -323,7 +367,7 @@ def test_deadline_leaves_open_line_then_reconcile_closes(plan, profile, lock, ha
         _go(plan, profile, lock, harness, api, ledger, deadline_s=3600, clock=lambda: float(next(ticks)))
     assert e.value.code == EXIT_FAILURE and "reconcile" in e.value.msg
     assert [x["event"] for x in ledger.entries()] == ["starting", "started"]
-    assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
     stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.02))
     api.get_run(RUN_ID, wait_s=0)  # the stub serves the queued RUNNING reply once more first
     closed = reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None)
@@ -391,10 +435,10 @@ def test_ledger_and_spend_cli(consumer, harness, ledger, capsys):
     ledger.append(_started("s2", projected=0.1, ts="2026-12-04T00:00:00Z"))
     assert cli.main(["--harness", str(consumer), "ledger", "--json"]) == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["open_runs"] == 1 and summary["months"]["2026-12"] == pytest.approx(0.35)
+    assert summary["open_runs"] == 1 and summary["months"]["2026-12"] == pytest.approx(0.75)
     assert cli.main(["--harness", str(consumer), "spend", "--month", "2026-12", "--json"]) == 0
     spend = json.loads(capsys.readouterr().out)
-    assert spend["slugs"]["widget-finder"] == pytest.approx(0.35)
+    assert spend["slugs"]["widget-finder"] == pytest.approx(0.75)
 
 
 # --- fix round 1 ---------------------------------------------------------------------------
@@ -416,7 +460,7 @@ def test_post_503_leaves_intent_open_and_counted(plan, profile, lock, harness, a
         _go(plan, profile, lock, harness, api, ledger)
     assert e.value.code == EXIT_FAILURE and "console" in e.value.msg
     assert len(_intents(ledger)) == 1 and [x["event"] for x in ledger.entries()] == ["starting"]
-    assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
     assert len(ledger.open_intents()) == 1
 
 
@@ -436,7 +480,7 @@ def test_malformed_201_leaves_intent_open(body, plan, profile, lock, harness, ap
         _go(plan, profile, lock, harness, api, ledger)
     assert e.value.code == EXIT_FAILURE and "console" in e.value.msg
     assert [x["event"] for x in ledger.entries()] == ["starting"]
-    assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
 
 
 def test_resolve_run_id_then_reconcile_closes_with_actual(
@@ -449,7 +493,7 @@ def test_resolve_run_id_then_reconcile_closes_with_actual(
     stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.03))
     resolve_intent(ledger, api, intent, run_id=RUN_ID, lock_for=lambda slug: lock, now=lambda: NOW)
     assert not ledger.open_intents() and len(ledger.open_runs()) == 1
-    assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)  # not double counted
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)  # not double counted
     assert reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None) == [RUN_ID]
     assert ledger.month_to_date(NOW) == pytest.approx(0.03)
     with pytest.raises(HarnessError) as e:  # already resolved

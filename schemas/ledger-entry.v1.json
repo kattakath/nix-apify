@@ -12,7 +12,7 @@
   },
   "oneOf": [
     {
-      "description": "Write-ahead intent, appended before the start request so a lost response still counts at its projected cost.",
+      "description": "Write-ahead intent, appended before the start request so a lost response still counts, at its per-run cap (R39).",
       "type": "object",
       "additionalProperties": false,
       "required": ["event", "ts", "intent_id", "slug", "plan_hash", "build", "projected_usd", "cap_usd"],
