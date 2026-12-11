@@ -31,11 +31,14 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   re-checks the live Actor's id and prices before it starts.
 - **Your own Actors: a compute cap.** A run of an Actor the token's user owns is billed as compute,
   where `maxTotalChargeUsd` does not bind. `profile add --mode compute <owner/name>` locks it (owner
-  checked via `GET /users/me`, else exit 4) at `harness.toml [budget] compute_unit_usd` (Apify has no
-  API for that price; missing: exit 2). Every run sends `memory` and `timeout`; the projection is
-  memory GB x timeout h x $/CU. A run re-checks the owner, refuses (exit 5) when the Actor turned
-  pay-per-event or the declared $/CU rose above the lock's, and counts at its cap until its charge
-  is reported and above $0.
+  checked via `GET /users/me`, else exit 4) at `harness.toml [budget] compute_unit_usd` (declared by
+  you; Apify's monthly usage endpoint reports it only optionally, for a month with usage; missing:
+  exit 2). Every run sends `memory` and `timeout`, re-checked to be bounded (exit 2) and to fit the
+  per-run cap (exit 3); the projection is memory GB x timeout h x $/CU. A run re-checks the owner,
+  refuses (exit 5) when the Actor turned pay-per-event or the declared $/CU rose above the lock's,
+  and always counts at the larger of its cap and its highest settled charge. The only spend bound
+  Apify itself enforces on compute is the account's `maxMonthlyUsageUsd` (set it); child runs an
+  Actor starts with `Actor.call` outlive its timeout and are not in the ledger.
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
   fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
   `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` (the first arm that is not null, so `[]` and

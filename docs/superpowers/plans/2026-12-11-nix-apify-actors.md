@@ -15,7 +15,7 @@
 - Third-party Store Actors stay **PAY_PER_EVENT only**; the compute mode applies only when the Actor's owner is the token's user (`GET /v2/users/me` id == actor `userId`), else exit 4.
 - Compute projected max = `ceil5(memory_mbytes/1024 × timeout_secs/3600 × compute_unit_usd)`; every compute run sends `memory` and `timeout` (and `build`); never `latest`.
 - `compute_unit_usd` comes from `harness.toml [budget] compute_unit_usd` (operator-declared, required for compute profiles); see Ruling R-P2-1.
-- Monthly check unchanged in shape: MTD + per-run cap ≤ `monthly_usd`; a compute run is unsettled until `usageTotalUsd` is reported and > 0.
+- Monthly check unchanged in shape: MTD + per-run cap ≤ `monthly_usd`; a compute run is unsettled until `usageTotalUsd` is reported and > 0, and (operator decision 2026-12-11, review E1) it always counts in MTD at max(`cap_usd`, highest settled charge), settled or not; reconcile still records the real figure.
 - `dataset_schema.json` is generated from `records/<name>.v1.json`, never hand-edited; `--check` is the drift gate.
 - Gates refuse with exit 2 (config/content) and never print file contents that matched — `file:line` only (names-gate convention).
 - Token only via `secret exec <keychain item NAME>`; never printed, never on a command line.

@@ -2,9 +2,11 @@
 
 A private Actor run by its owner is billed as platform compute, not pay-per-event, so `maxTotalChargeUsd`
 does not bind. The cap is the run's size instead: every run sends `memory` and `timeout` (the server kills
-it at the timeout), and the projection is memory_GB x timeout_h x compute_unit_usd. Apify has no API for
-an account's compute-unit price, so it is operator-declared (`harness.toml [budget] compute_unit_usd`),
-recorded in the lock, and a rise since the lock refuses the run (exit 5).
+it at the timeout), and the projection is memory_GB x timeout_h x compute_unit_usd. The compute-unit price
+is operator-declared (`harness.toml [budget] compute_unit_usd`, R-P2-1), recorded in the lock, and a rise
+since the lock refuses the run (exit 5). Apify's monthly usage endpoint (`GET /v2/users/me/usage/monthly`,
+`ACTOR_COMPUTE_UNITS.baseUnitPriceUsd`) can report it, optionally and only for a month with usage, so it
+cannot be the source; a warn-only cross-check against it is future work.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
-from nix_apify.errors import EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
+from nix_apify.errors import EXIT_COST, EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.pricing import PPE, current_pricing
 
 DEFAULT_TIMEOUT_SECS = 300
@@ -27,6 +29,33 @@ def projected_max(memory_mbytes: int, timeout_secs: int, cu_usd: float) -> float
     One CU = 1 GB for 1 hour."""
     total = Decimal(memory_mbytes) * Decimal(timeout_secs) * Decimal(str(cu_usd)) / Decimal(1024 * 3600)
     return float(total.quantize(Decimal("0.00001"), rounding=ROUND_CEILING))
+
+
+def _int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def check_size(memory_mbytes: Any, timeout_secs: Any) -> None:
+    """The size a compute run sends must be bounded: memory an Apify size, timeout an int >= 1 (never 0,
+    negative, a bool or a float). Exit 2 otherwise."""
+    if not (
+        _int(memory_mbytes) and memory_mbytes in MEMORY_MBYTES and _int(timeout_secs) and timeout_secs >= 1
+    ):
+        raise HarnessError(
+            EXIT_USAGE,
+            "a compute run needs memory in Apify's sizes (128..32768 MB) and an integer timeout >= 1 s",
+        )
+
+
+def check_fits(memory_mbytes: Any, timeout_secs: Any, cu_usd: float, cap_usd: float, slug: str) -> None:
+    """Before a compute run: the size is bounded (2) and its projection at the locked $/CU fits the per-run
+    cap the month admitted (3), so the server's timeout and the ledger's figure cannot drift apart."""
+    check_size(memory_mbytes, timeout_secs)
+    projected = projected_max(memory_mbytes, timeout_secs, cu_usd)
+    if projected > cap_usd:
+        raise HarnessError(
+            EXIT_COST, f"{slug}: compute size projects ${projected:.5f}, above the cap ${cap_usd:.5f} per run"
+        )
 
 
 def _user_id(value: Any) -> str | None:

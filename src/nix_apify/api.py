@@ -12,6 +12,7 @@ import urllib.request
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
+from nix_apify.compute import check_size
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
 
 DEFAULT_BASE = "https://api.apify.com/v2"
@@ -176,6 +177,11 @@ class ApifyApi:
                 "a run needs exactly one cap: maxTotalChargeUsd, or memory and timeout",
                 unprocessed=True,
             )
+        if sized:  # never 0, negative, a bool or an off-size memory: the timeout is the only bound
+            try:
+                check_size(memory_mbytes, timeout_secs)
+            except HarnessError as err:
+                raise HarnessError(err.code, err.msg, unprocessed=True) from None
         query: dict[str, Any] = {"build": build}
         if priced:
             query["maxTotalChargeUsd"] = max_total_charge_usd

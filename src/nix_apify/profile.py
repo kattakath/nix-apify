@@ -199,7 +199,9 @@ def validate_profile(root: Path, slug: str, knobs: list[str]) -> Profile:
 def check_pricing_model(slug: str, lock: Lock) -> None:
     """A lock must be PPE or COMPUTE (the only two capped paths); anything else exits 4."""
     if lock.pricing_model not in (PPE, COMPUTE):
-        raise HarnessError(EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is not {PPE}")
+        raise HarnessError(
+            EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is neither {PPE} nor {COMPUTE}"
+        )
 
 
 def validate_against_lock(profile: Profile, lock: Lock) -> None:

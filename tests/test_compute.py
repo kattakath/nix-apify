@@ -153,6 +153,34 @@ def test_compute_over_cap_exit_3(profile, lock):
     assert e.value.code == EXIT_COST
 
 
+PPE_PLAN_KEYS = {"slug", "input", "canonical", "plan_hash", "limit", "projected_usd", "cap_usd"}
+
+
+def test_ppe_plan_file_bytes_unchanged_and_compute_round_trips(plan, tmp_path):
+    from nix_apify.plan import load_plan, write_plan
+
+    ppe = make_plan(
+        load_profile(FIX / "widget-finder.toml"),
+        load_lock(FIX / "widget-finder.lock.json"),
+        {"limit": "10"},
+        KNOBS,
+    )
+    raw = json.loads(write_plan(tmp_path, ppe).read_text())
+    assert set(raw) == PPE_PLAN_KEYS  # no null compute fields in a PPE plan file (M2)
+    assert load_plan(tmp_path, ppe.plan_hash) == ppe
+    raw = json.loads(write_plan(tmp_path, plan).read_text())
+    assert (raw["memory_mbytes"], raw["timeout_secs"]) == (1024, 600)
+    assert load_plan(tmp_path, plan.plan_hash) == plan
+
+
+def test_unknown_pricing_model_message(lock):
+    from nix_apify.profile import check_pricing_model
+
+    with pytest.raises(HarnessError) as e:
+        check_pricing_model("own-widget", dataclasses.replace(lock, pricing_model="FLAT_PRICE_PER_MONTH"))
+    assert e.value.code == EXIT_PRICING and "is neither PAY_PER_EVENT nor COMPUTE" in e.value.msg
+
+
 def test_plan_hash_binds_memory_and_timeout(profile, lock, plan):
     bigger = make_plan(dataclasses.replace(profile, memory_mbytes=2048, cap_usd_per_run=1.0), lock, {}, KNOBS)
     assert bigger.plan_hash != plan.plan_hash
@@ -368,7 +396,56 @@ def test_compute_unsettled_until_usage_positive(plan, profile, lock, tmp_path, m
     stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.05))
     report = settle_month(ledger, api, now=lambda: NOW)
     assert (report.settled, report.unsettled) == (1, 0)
-    assert ledger.month_to_date(NOW) == pytest.approx(0.05)
+    # E1 (operator, 2026-12-11): a compute run counts at max(cap, highest settled), settled or not
+    assert ledger.month_to_date(NOW) == pytest.approx(0.10)
+    stub_api._routes[("GET", f"/actor-runs/{RUN_ID}")] = []
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.15))
+    settle_month(ledger, api, now=lambda: NOW)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.15)  # above the cap: the real figure counts
+    assert ledger.charge_status(RUN_ID)[0] == pytest.approx(0.15)  # recorded as is, never clamped
+
+
+def test_compute_low_preliminary_charge_still_counts_at_cap(
+    plan, profile, lock, tmp_path, monkeypatch, api, stub_api
+):
+    harness = _harness(tmp_path, monkeypatch)
+    ledger = _ledger(harness)
+    _wire(stub_api, usage=0.002)  # settled under the >0 rule, but may be preliminary
+    res = _run(plan, profile, lock, harness, api, ledger)
+    assert not res.unsettled and res.charged_usd == 0.002
+    assert ledger.month_to_date(NOW) == pytest.approx(0.10)
+
+
+# --- I1: the size the run sends is re-checked against its cap -------------------------------------
+@pytest.mark.parametrize(
+    "change, code",
+    [
+        ({"timeout_secs": 86400}, EXIT_COST),  # 24 h at 1 GB: far above the $0.10 the month admitted
+        ({"timeout_secs": 0}, EXIT_USAGE),
+        ({"timeout_secs": -1}, EXIT_USAGE),
+        ({"timeout_secs": True}, EXIT_USAGE),
+        ({"timeout_secs": None}, EXIT_USAGE),
+        ({"memory_mbytes": 1000}, EXIT_USAGE),
+        ({"memory_mbytes": None}, EXIT_USAGE),
+        ({"memory_mbytes": 65536}, EXIT_USAGE),
+    ],
+)
+def test_tampered_compute_plan_is_refused_before_any_post(
+    plan, profile, lock, tmp_path, monkeypatch, api, stub_api, change, code
+):
+    _wire(stub_api)
+    tampered = dataclasses.replace(plan, **change)
+    _refused(tampered, profile, lock, _harness(tmp_path, monkeypatch), api, stub_api, code)
+
+
+@pytest.mark.parametrize(
+    "memory, timeout", [(1024, 0), (1024, -1), (1024, True), (1000, 600), (True, 600), (1024, 1.5)]
+)
+def test_start_run_refuses_an_unbounded_size(api, stub_api, memory, timeout):
+    with pytest.raises(HarnessError) as e:
+        api.start_run("a~b", {}, "1.0", memory_mbytes=memory, timeout_secs=timeout)
+    assert e.value.code == EXIT_USAGE and e.value.unprocessed
+    assert stub_api.requests == []
 
 
 def test_resolved_compute_intent_keeps_its_mode(plan, profile, lock, tmp_path, monkeypatch, api, stub_api):

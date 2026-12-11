@@ -151,13 +151,26 @@ def plan_path(state_root: Path, plan_hash: str) -> Path:
     return Path(state_root) / "plans" / f"{plan_hash}.json"
 
 
+COMPUTE_PLAN_FIELDS = ("memory_mbytes", "timeout_secs")
+
+
+def _plan_doc(plan: Plan) -> dict[str, Any]:
+    """The plan file: a PPE plan leaves out the unset compute fields, so its bytes stay as before them
+    (and an older nix-apify can still read it); load_plan fills them back in as None."""
+    doc = asdict(plan)
+    for name in COMPUTE_PLAN_FIELDS:
+        if doc[name] is None:
+            del doc[name]
+    return doc
+
+
 def write_plan(state_root: Path, plan: Plan) -> Path:
     path = plan_path(state_root, plan.plan_hash)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".plan-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(asdict(plan), f, sort_keys=True, indent=2)
+            json.dump(_plan_doc(plan), f, sort_keys=True, indent=2)
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())

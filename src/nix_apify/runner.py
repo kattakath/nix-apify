@@ -277,6 +277,10 @@ def run(
                 f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f})",
             )
         if lock.pricing_model == COMPUTE:  # your own Actor: owner, pricing model and $/CU re-checked
+            # the size sent is the only server bound: it must be bounded and fit the cap the month admitted
+            compute.check_fits(
+                plan.memory_mbytes, plan.timeout_secs, float(lock.compute_unit_usd), plan.cap_usd, plan.slug
+            )
             compute.check_live(api, plan.slug, lock, harness.compute_unit_usd, now())
             cap: dict[str, Any] = {"memory_mbytes": plan.memory_mbytes, "timeout_secs": plan.timeout_secs}
         else:

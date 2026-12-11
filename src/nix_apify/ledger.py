@@ -5,8 +5,8 @@ projection and the prices it was projected with; a `finished` line fills in the 
 charged event counts, and later `settled` lines (from `ledger reconcile`) re-read that charge. Until a
 run's latest charge is SETTLED (it covers its own counts at those prices: `charge_unsettled`) it counts
 at its CAP, the only enforced worst case (R39); once settled it counts at its HIGHEST settled figure.
-A compute run (your own Actor) records its mode and size instead of prices, and is settled once its
-charge is reported and above $0. Nothing is ever rewritten. Month = UTC month of the `started` line.
+A compute run (your own Actor) records its mode and size instead of prices, is settled once its charge
+is reported and above $0, and always counts at max(cap, highest settled). Nothing is ever rewritten. Month = UTC month of the `started` line.
 """
 
 from __future__ import annotations
@@ -246,9 +246,14 @@ class Ledger:
         return charged, charged is None, float(run["started"]["cap_usd"])
 
     def cost_of(self, run: dict[str, Any]) -> float:
-        """The settled charge once known, else the per-run cap the server enforces (R39)."""
+        """The settled charge once known, else the per-run cap the server enforces (R39). A compute run
+        counts at max(cap, highest settled), settled or not (operator, 2026-12-11): it has no floor to
+        catch a low preliminary figure, so it never counts below its cap, and above it at the real figure."""
+        cap = float(run["started"]["cap_usd"])
         charged = self.settled_charge(run)
-        return float(run["started"]["cap_usd"]) if charged is None else charged
+        if run["started"].get("pricing_model") == COMPUTE:
+            return cap if charged is None else max(cap, charged)
+        return cap if charged is None else charged
 
     def _costs(self) -> list[tuple[str, str, float]]:
         """(ts, slug, usd) for every run and every dangling intent."""
