@@ -38,6 +38,22 @@
         "type": "github"
       }
     },
+    "kattakath-skills": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796381609,
+        "narHash": "sha256-sxnMG7w4Ba3a3pxVhFkXbCk6sQKovY+nsO+fx33vilc=",
+        "owner": "kattakath",
+        "repo": "skills",
+        "rev": "8996e7865fe14e38ab0b5f2d8331b45922d21cc6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "kattakath",
+        "repo": "skills",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796307004,
@@ -85,7 +101,45 @@
           "repo-kit",
           "nixpkgs"
         ],
-        "repo-kit": "repo-kit"
+        "repo-kit": "repo-kit",
+        "scrape-harness": "scrape-harness"
+      }
+    },
+    "scrape-harness": {
+      "inputs": {
+        "flake-parts": [
+          "scrape-harness",
+          "repo-kit",
+          "flake-parts"
+        ],
+        "kattakath-skills": "kattakath-skills",
+        "nixpkgs": [
+          "scrape-harness",
+          "repo-kit",
+          "nixpkgs"
+        ],
+        "repo-kit": [
+          "repo-kit"
+        ],
+        "treefmt-nix": [
+          "scrape-harness",
+          "repo-kit",
+          "treefmt-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796981314,
+        "narHash": "sha256-bdzVYQf6i2ODy4hpp8uAPKq4R2jXz7HscG/5/tBSeHY=",
+        "owner": "ismailkattakath",
+        "repo": "scrape-harness",
+        "rev": "c34d641dcbae143090c3773c45123d80285cc812",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ismailkattakath",
+        "repo": "scrape-harness",
+        "rev": "c34d641dcbae143090c3773c45123d80285cc812",
+        "type": "github"
       }
     },
     "treefmt-nix": {

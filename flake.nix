@@ -9,7 +9,7 @@
 #
 # On the fleet's shared repo shape (github:ismailkattakath/repo-kit, a flake-parts module): the kit owns the
 # dev shell (one devPackages list, read by `toolchain-complete` too), treefmt and the generated files; this
-# file keeps the project's own outputs. The no-consumer-names check is wired later, from another repo's lib.
+# file keeps the project's own outputs. checks.no-consumer-names is scrape-harness's lib.namesGate (one source).
 {
   description = "nix-apify: run pay-per-event Apify Actors from TOML profiles under hard $ caps";
 
@@ -18,6 +18,12 @@
     repo-kit.url = "github:ismailkattakath/repo-kit";
     nixpkgs.follows = "repo-kit/nixpkgs";
     flake-parts.follows = "repo-kit/flake-parts";
+    # The no-consumer-names gate is ONE source: scrape-harness `lib.namesGate`. Pinned by rev; its
+    # repo-kit follows ours, so the fleet shares one kit (its nixpkgs and flake-parts already follow the kit's).
+    scrape-harness = {
+      url = "github:ismailkattakath/scrape-harness/c34d641dcbae143090c3773c45123d80285cc812";
+      inputs.repo-kit.follows = "repo-kit";
+    };
   };
 
   outputs =
@@ -127,6 +133,15 @@
             gitleaks = pkgs.runCommandLocal "gitleaks" { nativeBuildInputs = [ pkgs.gitleaks ]; } ''
               gitleaks dir --no-banner --redact --exit-code 1 ${self} && touch "$out"
             '';
+
+            # GOES RED WHEN: the tracked tree carries adult-domain vocabulary (file:line only, never the line).
+            # privateNames = null is deliberate: this public repo carries no private name, not even split fragments;
+            # the gate's built-in planted-word proof still runs on every build.
+            no-consumer-names = inputs.scrape-harness.lib.namesGate {
+              inherit pkgs;
+              src = self;
+              privateNames = null;
+            };
           };
         };
     };
