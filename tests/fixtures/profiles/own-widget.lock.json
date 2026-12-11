@@ -1,0 +1,25 @@
+{
+  "actor_id": "OwnWdgAct0000001",
+  "actor": "example-owner/own-widget",
+  "build_number": "0.1.4",
+  "build_id": "OwnWdgBuild00001",
+  "pricing_model": "COMPUTE",
+  "events": {},
+  "price_tier": "FLAT",
+  "start_fee_usd": 0,
+  "minimal_max_total_charge_usd": null,
+  "compute_unit_usd": 0.4,
+  "owner_user_id": "wdgUser00000001",
+  "input_schema_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "output_schema_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "input_schema": {
+    "title": "Own widget input",
+    "type": "object",
+    "properties": {
+      "startUrls": { "type": "array", "items": { "type": "string" } },
+      "maxPages": { "type": "integer", "minimum": 1 }
+    }
+  },
+  "output_fields": ["id"],
+  "locked_at": "2026-12-11T09:30:00Z"
+}

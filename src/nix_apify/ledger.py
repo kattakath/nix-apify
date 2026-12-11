@@ -5,7 +5,8 @@ projection and the prices it was projected with; a `finished` line fills in the 
 charged event counts, and later `settled` lines (from `ledger reconcile`) re-read that charge. Until a
 run's latest charge is SETTLED (it covers its own counts at those prices: `charge_unsettled`) it counts
 at its CAP, the only enforced worst case (R39); once settled it counts at its HIGHEST settled figure.
-Nothing is ever rewritten. Month = UTC month of the `started` line.
+A compute run (your own Actor) records its mode and size instead of prices, and is settled once its
+charge is reported and above $0. Nothing is ever rewritten. Month = UTC month of the `started` line.
 """
 
 from __future__ import annotations
@@ -24,16 +25,18 @@ import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
-from nix_apify.pricing import MAX, START_EVENTS
+from nix_apify.pricing import COMPUTE, MAX, START_EVENTS
 
 RUN_ID_RE = re.compile(r"[A-Za-z0-9]{1,64}")
 TERMINAL = ("SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED")
 
 
-# (start fee, event -> price, price tier) the run was projected with
-Prices = tuple[float, dict[str, float], str]
+# (start fee, event -> price, price tier) a PPE run was projected with; a compute run's basis is the
+# string COMPUTE (its lines carry COMPUTE_FIELDS instead): the settled rule dispatches on it
+Prices = tuple[float, dict[str, float], str] | str
 SETTLE_EPSILON = 1e-9
-PRICE_FIELDS = ("start_fee_usd", "event_prices", "price_tier")  # on starting/started lines
+PRICE_FIELDS = ("start_fee_usd", "event_prices", "price_tier")  # on PPE starting/started lines
+COMPUTE_FIELDS = ("pricing_model", "memory_mbytes", "timeout_secs", "compute_unit_usd")  # compute lines
 
 
 def price_fields(prices: Prices) -> dict[str, Any]:
@@ -43,7 +46,23 @@ def price_fields(prices: Prices) -> dict[str, Any]:
 
 def prices_of_lock(lock: Any) -> Prices:
     """A lock's projection prices, as recorded on the run line and read back as the legacy fallback."""
+    if lock.pricing_model == COMPUTE:
+        return COMPUTE
     return float(lock.start_fee_usd), {k: float(v) for k, v in lock.events.items()}, str(lock.price_tier)
+
+
+def run_line_fields(lock: Any, memory_mbytes: int | None, timeout_secs: int | None) -> dict[str, Any]:
+    """What a starting/started line records about the run's pricing: the PPE projection prices, or the
+    compute mode and size with its $/CU (the settled rule reads the mode back from the line)."""
+    prices = prices_of_lock(lock)
+    if prices != COMPUTE:
+        return price_fields(prices)
+    return {
+        "pricing_model": COMPUTE,
+        "memory_mbytes": memory_mbytes,
+        "timeout_secs": timeout_secs,
+        "compute_unit_usd": float(lock.compute_unit_usd),
+    }
 
 
 def _counted(counts: dict[str, Any]) -> dict[str, Any]:
@@ -66,7 +85,10 @@ def charge_unsettled(charged: Any, counts: Any, prices: Prices | None) -> bool:
     when there is no figure, no readable counts, or the figure does not cover its own counts at the
     projection prices; a run that charged an event the floor prices at 0 (every event under a MAX-tier
     lock, an event the lock does not price under any tier) must cost strictly MORE than the floor.
-    Without prices (a legacy line and no lock to read) only a $0 figure is unsettled."""
+    Without prices (a legacy line and no lock to read) only a $0 figure is unsettled.
+    A COMPUTE run has no events to cover: it is unsettled until its figure is reported and above $0."""
+    if prices == COMPUTE:
+        return charged is None or float(charged) <= 0
     if charged is None or not isinstance(counts, dict):
         return True
     if prices is None:
@@ -192,8 +214,11 @@ class Ledger:
         return run["settled"][-1] if run["settled"] else run["finished"]
 
     def prices_of(self, run: dict[str, Any]) -> Prices | None:
-        """The prices the run was projected with (its started line), else today's lock, else None."""
+        """The prices the run was projected with (its started line), else today's lock, else None.
+        A compute line returns COMPUTE (its mode is on the line, never read from a lock)."""
         started = run["started"]
+        if started.get("pricing_model") == COMPUTE:
+            return COMPUTE
         if all(k in started for k in PRICE_FIELDS):
             return float(started["start_fee_usd"]), dict(started["event_prices"]), started["price_tier"]
         return self._lock_prices(started["slug"]) if self._lock_prices else None

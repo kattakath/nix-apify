@@ -1,0 +1,18 @@
+actor  = "example-owner/own-widget"
+build  = "0.1.4"
+record = "widget.v1"
+
+[cost]
+mode            = "compute"
+memory_mbytes   = 1024
+timeout_secs    = 600
+cap_usd_per_run = 0.10
+
+[input.defaults]
+startUrls = ["https://example.invalid/widgets"]
+
+[input.aliases]
+urls = "startUrls"
+
+[map]
+id = "id"

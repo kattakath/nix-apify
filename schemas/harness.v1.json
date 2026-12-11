@@ -24,7 +24,12 @@
       "additionalProperties": false,
       "required": ["monthly_usd"],
       "properties": {
-        "monthly_usd": { "type": "number", "exclusiveMinimum": 0 }
+        "monthly_usd": { "type": "number", "exclusiveMinimum": 0 },
+        "compute_unit_usd": {
+          "description": "Your account's $ per compute unit (1 GB for 1 hour). Apify has no API for it, so it is declared here (R-P2-1): required by compute-mode profiles (your own Actors), recorded in their locks; a rise above a lock's value refuses its runs (exit 5).",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
       }
     },
     "input": {

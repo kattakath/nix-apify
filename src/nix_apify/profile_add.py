@@ -13,13 +13,15 @@ import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
 
+from nix_apify import compute
 from nix_apify.api import ApifyApi, input_schema_of
 from nix_apify.errors import EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.pricing import (
+    COMPUTE,
     FLAT,
     PPE,
     current_pricing,
@@ -43,6 +45,8 @@ DRIFT_FIELDS = (
     "price_tier",
     "start_fee",
     "minimal_max_total_charge_usd",
+    "owner_user_id",
+    "compute_unit_usd",
 )
 # knob -> input properties it commonly maps to, after an exact-name match fails
 SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -148,6 +152,15 @@ def _q(text: str) -> str:
     return json.dumps(text)  # a TOML basic string; also keeps remote text from breaking out of a comment
 
 
+@dataclass(frozen=True)
+class _Sizing:
+    """A compute draft's [cost]: memory, timeout and the cap (the projection rounded up to the cent)."""
+
+    memory_mbytes: int
+    timeout_secs: int
+    cap_usd: str
+
+
 def _render_toml(
     full_name: str,
     build: str,
@@ -156,6 +169,7 @@ def _render_toml(
     knobs: list[str],
     aliases: dict[str, str],
     fields: list[str],
+    sizing: _Sizing | None = None,
 ) -> str:
     lines = [
         f"actor  = {_q(full_name)}",
@@ -163,18 +177,27 @@ def _render_toml(
         f"record = {_q(slug + '.v1')}  # TODO: placeholder record schema name",
         "",
         "[cost]",
-        f"cap_usd_per_run = {DEFAULT_CAP_USD}  # hard $ cap per run; set deliberately",
-        "# every per-item event the Actor charges; remove the ones this profile does not use",
-        "events = { " + ", ".join(f"{_q(e)} = {_q(e)}" for e in events) + " }",
-        "",
-        "[input.aliases]",
     ]
+    if sizing is None:
+        lines += [
+            f"cap_usd_per_run = {DEFAULT_CAP_USD}  # hard $ cap per run; set deliberately",
+            "# every per-item event the Actor charges; remove the ones this profile does not use",
+            "events = { " + ", ".join(f"{_q(e)} = {_q(e)}" for e in events) + " }",
+        ]
+    else:
+        lines += [
+            'mode = "compute"  # your own Actor: capped by memory x timeout x harness compute_unit_usd',
+            f"memory_mbytes = {sizing.memory_mbytes}  # sent on every run",
+            f"timeout_secs = {sizing.timeout_secs}  # sent on every run; the server kills the run at it",
+            f"cap_usd_per_run = {sizing.cap_usd}  # the projection rounded up to the cent; set deliberately",
+        ]
+    lines += ["", "[input.aliases]"]
     for knob in knobs:
         if knob in aliases:
             lines.append(f"{_q(knob)} = {_q(aliases[knob])}")
-        elif knob != "limit":
+        elif knob != "limit" or sizing is not None:  # a compute profile needs no limit alias (R-P2-2)
             lines.append(f"# {_q(knob)} = ...  # TODO: no input property matched")
-    if "limit" not in aliases:
+    if "limit" not in aliases and sizing is None:
         lines.append(
             '"limit" = "limit"  # TODO: no input property matched; the profile requires a limit alias'
         )
@@ -198,18 +221,8 @@ def _tmp(directory: Path, text: str, suffix: str) -> str:
     return tmp
 
 
-def add(
-    full_name: str, actors_dir: Path, knobs: list[str], api: ApifyApi, now: datetime | None = None
-) -> tuple[Path, Path]:
-    """Lock the current PPE pricing and latest build; write <slug>.toml (draft) and <slug>.lock.json."""
-    now = now or utc_now()
-    slug = _slug_of(full_name)
-    actors_dir = Path(actors_dir)
-    toml_path, lock_path = actors_dir / f"{slug}.toml", actors_dir / f"{slug}.lock.json"
-    if any(p.exists() or p.is_symlink() for p in (toml_path, lock_path)):
-        raise HarnessError(EXIT_USAGE, f"profile {slug!r} already exists; edit or remove it first")
-
-    actor = api.actor(full_name)
+def _ppe_pricing(full_name: str, actor: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A PPE lock's pricing fields from the live Actor, or a refusal (exit 4)."""
     live = _live_pricing(actor, now)
     if live.model != PPE:
         raise HarnessError(EXIT_PRICING, f"{full_name}: pricing model {live.model!r} is not {PPE}")
@@ -221,6 +234,77 @@ def add(
             EXIT_PRICING,
             f"{full_name}: an event price, the start fee or minimalMaxTotalChargeUsd is unreadable",
         )
+    return {
+        "pricing_model": PPE,
+        "events": {k: float(v) for k, v in live.events.items() if v is not None},
+        "price_tier": live.tier,
+        "start_fee_usd": float(live.start_fee),
+        "minimal_max_total_charge_usd": None if live.minimal is None else float(live.minimal),
+    }
+
+
+def _compute_pricing(
+    full_name: str, actor: dict[str, Any], me: dict[str, Any], cu: Decimal, now: datetime
+) -> dict[str, Any]:
+    """A COMPUTE lock's pricing fields: the token's user owns the Actor (4) and it is not PPE (4: a PPE
+    Actor takes the default mode). No events, no start fee, no minimum: the cap is the run's size."""
+    compute.check_owner(actor, me)
+    live = current_pricing(actor, now)
+    if live is not None and live.get("pricingModel") == PPE:
+        raise HarnessError(EXIT_PRICING, f"{full_name}: a {PPE} Actor takes the default mode, not compute")
+    return {
+        "pricing_model": COMPUTE,
+        "events": {},
+        "price_tier": FLAT,
+        "start_fee_usd": 0,
+        "minimal_max_total_charge_usd": None,
+        "compute_unit_usd": float(cu),
+        "owner_user_id": str(actor["userId"]),
+    }
+
+
+def _sizing(actor: dict[str, Any], cu: Decimal) -> _Sizing:
+    """Memory from the Actor's defaultRunOptions (when it is an Apify size, else 1024), timeout 300 s, and
+    the cap = the projection rounded UP to the cent."""
+    memory = (actor.get("defaultRunOptions") or {}).get("memoryMbytes")
+    if isinstance(memory, bool) or memory not in compute.MEMORY_MBYTES:
+        memory = compute.DEFAULT_MEMORY_MBYTES
+    timeout = compute.DEFAULT_TIMEOUT_SECS
+    projected = Decimal(str(compute.projected_max(memory, timeout, float(cu))))
+    cap = max(projected.quantize(Decimal("0.01"), rounding=ROUND_CEILING), Decimal("0.01"))
+    return _Sizing(int(memory), timeout, str(cap))
+
+
+def add(
+    full_name: str,
+    actors_dir: Path,
+    knobs: list[str],
+    api: ApifyApi,
+    now: datetime | None = None,
+    *,
+    mode: str = "ppe",
+    compute_unit_usd: float | None = None,
+) -> tuple[Path, Path]:
+    """Lock the current pricing and latest build; write <slug>.toml (draft) and <slug>.lock.json.
+    mode "ppe": a pay-per-event Actor. mode "compute": your own Actor (owner == the token's user),
+    priced at the harness's declared $/CU (required, exit 2 before any request)."""
+    now = now or utc_now()
+    slug = _slug_of(full_name)
+    if mode not in ("ppe", "compute"):
+        raise HarnessError(EXIT_USAGE, f"unknown mode {mode!r}")
+    cu = compute.harness_cu(compute_unit_usd, slug) if mode == "compute" else None
+    actors_dir = Path(actors_dir)
+    toml_path, lock_path = actors_dir / f"{slug}.toml", actors_dir / f"{slug}.lock.json"
+    if any(p.exists() or p.is_symlink() for p in (toml_path, lock_path)):
+        raise HarnessError(EXIT_USAGE, f"profile {slug!r} already exists; edit or remove it first")
+
+    actor = api.actor(full_name)
+    sizing = None
+    if cu is None:
+        pricing = _ppe_pricing(full_name, actor, now)
+    else:
+        pricing = _compute_pricing(full_name, actor, api.me(), cu, now)
+        sizing = _sizing(actor, cu)
     tagged = (actor.get("taggedBuilds") or {}).get("latest")
     if not isinstance(tagged, dict) or not tagged.get("buildId") or not tagged.get("buildNumber"):
         raise HarnessError(EXIT_FAILURE, f"{full_name}: no latest tagged build")
@@ -234,11 +318,7 @@ def add(
         "actor": full_name,
         "build_number": str(tagged["buildNumber"]),
         "build_id": str(tagged["buildId"]),
-        "pricing_model": PPE,
-        "events": {k: float(v) for k, v in live.events.items() if v is not None},
-        "price_tier": live.tier,
-        "start_fee_usd": float(live.start_fee),
-        "minimal_max_total_charge_usd": None if live.minimal is None else float(live.minimal),
+        **pricing,
         "input_schema_sha256": _canonical_hash(input_schema),
         "output_schema_sha256": _canonical_hash(dataset),
         "input_schema": input_schema,
@@ -248,7 +328,7 @@ def add(
     properties = input_schema.get("properties")
     aliases = _guess_aliases(knobs, set(properties) if isinstance(properties, dict) else set())
     toml_text = _render_toml(
-        full_name, lock["build_number"], slug, list(lock["events"]), knobs, aliases, fields
+        full_name, lock["build_number"], slug, list(lock["events"]), knobs, aliases, fields, sizing
     )
     lock_text = json.dumps(lock, sort_keys=True, indent=2) + "\n"
 
@@ -271,8 +351,16 @@ def add(
     return toml_path, lock_path
 
 
-def check(slug: str, actors_dir: Path, api: ApifyApi, now: datetime | None = None) -> Drift:
-    """Compare the lock with the live Actor: pinned build's schemas, newest build, pricing (rise or fall)."""
+def check(
+    slug: str,
+    actors_dir: Path,
+    api: ApifyApi,
+    now: datetime | None = None,
+    *,
+    compute_unit_usd: float | None = None,
+) -> Drift:
+    """Compare the lock with the live Actor: pinned build's schemas, newest build, pricing (rise or fall).
+    A COMPUTE lock is compared with the harness's declared `compute_unit_usd` instead of a live price."""
     now = now or utc_now()
     lock: Lock = load_lock(Path(actors_dir) / f"{slug}.lock.json")
     actor = api.actor(lock.actor)
@@ -295,6 +383,18 @@ def check(slug: str, actors_dir: Path, api: ApifyApi, now: datetime | None = Non
             changed.add("input_schema")
         if _canonical_hash(_dataset_schema(pinned)) != lock.output_schema_sha256:
             changed.add("output_schema")
+
+    if lock.pricing_model == COMPUTE:
+        # your own Actor: no live price exists (R-P2-1); the drift is a PPE switch, a new owner, or the
+        # harness's declared $/CU differing from the locked one (a missing one differs too)
+        live_pricing = current_pricing(actor, now)
+        if live_pricing is not None and live_pricing.get("pricingModel") == PPE:
+            changed.add("pricing_model")
+        if actor.get("userId") != lock.owner_user_id:
+            changed.add("owner_user_id")
+        if compute_unit_usd is None or Decimal(str(compute_unit_usd)) != Decimal(str(lock.compute_unit_usd)):
+            changed.add("compute_unit_usd")
+        return Drift(changed=[f for f in DRIFT_FIELDS if f in changed])
 
     live = _live_pricing(actor, now)
     _refuse_platform_usage(slug, live)

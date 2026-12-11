@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 PPE = "PAY_PER_EVENT"
+COMPUTE = "COMPUTE"  # a lock's pricing_model for the operator's OWN Actor, capped by memory x timeout
 FLAT = "FLAT"
 MAX = "MAX"
 START_EVENTS = ("apify-actor-start", "actor-start")

@@ -98,6 +98,13 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     pfs = pf.add_subparsers(dest="profile_command", required=True)
     pa = pfs.add_parser("add", help="write a draft profile and its lock from <owner/name>")
     pa.add_argument("actor", metavar="owner/name")
+    pa.add_argument(
+        "--mode",
+        choices=["ppe", "compute"],
+        default="ppe",
+        help="ppe (default): a pay-per-event Actor; compute: your OWN Actor (owner == the token's user, "
+        "else exit 4), capped by memory x timeout x harness.toml [budget] compute_unit_usd (required, exit 2)",
+    )
     pa.add_argument("--json", action="store_true")
     pc = pfs.add_parser("check", help="compare locks with the live Actors (exit 5 on drift)")
     pc.add_argument("slugs", nargs="*", metavar="slug")
@@ -415,11 +422,14 @@ def cmd_profile(args: argparse.Namespace) -> int:
             return _emit(args, {"checked": 0, "drift": {}, "drift_total": 0}, ["no locks found"])
     api = _api(harness)
     if args.profile_command == "add":
-        toml_path, lock_path = profile_add(args.actor, actors, harness.knobs, api)
+        toml_path, lock_path = profile_add(
+            args.actor, actors, harness.knobs, api, mode=args.mode, compute_unit_usd=harness.compute_unit_usd
+        )
         slug = toml_path.stem
         summary = {"slug": slug, "profile": str(toml_path), "lock": str(lock_path)}
         return _emit(args, summary, [f"slug: {slug}", f"profile: {toml_path}", f"lock: {lock_path}"])
-    drifted = {slug: profile_check(slug, actors, api).changed for slug in slugs}
+    cu = harness.compute_unit_usd
+    drifted = {slug: profile_check(slug, actors, api, compute_unit_usd=cu).changed for slug in slugs}
     drifted = {k: v for k, v in drifted.items() if v}
     summary = {"checked": len(slugs), "drift": _small(drifted), "drift_total": len(drifted)}
     lines = [f"{s}: drift: {', '.join(drifted[s])}" if s in drifted else f"{s}: ok" for s in slugs]

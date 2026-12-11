@@ -9,6 +9,16 @@
     "actor_id", "actor", "build_number", "build_id", "pricing_model", "events", "price_tier", "start_fee_usd",
     "minimal_max_total_charge_usd", "input_schema_sha256", "output_schema_sha256", "input_schema", "output_fields", "locked_at"
   ],
+  "if": { "properties": { "pricing_model": { "const": "COMPUTE" } } },
+  "then": {
+    "required": ["compute_unit_usd", "owner_user_id"],
+    "properties": {
+      "events": { "maxProperties": 0 },
+      "start_fee_usd": { "const": 0 },
+      "minimal_max_total_charge_usd": { "const": null }
+    }
+  },
+  "else": { "not": { "anyOf": [{ "required": ["compute_unit_usd"] }, { "required": ["owner_user_id"] }] } },
   "properties": {
     "actor_id": { "type": "string", "minLength": 1 },
     "actor": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
@@ -26,6 +36,16 @@
       "description": "The Actor's minimalMaxTotalChargeUsd at lock time (null when unset); a per-run cap below it is refused (exit 3).",
       "type": ["number", "null"],
       "minimum": 0
+    },
+    "compute_unit_usd": {
+      "description": "COMPUTE locks: harness.toml [budget] compute_unit_usd at lock time; the projection's $ per compute unit (R-P2-1).",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "owner_user_id": {
+      "description": "COMPUTE locks: the Actor's userId at lock time, equal to the token's user (GET /users/me).",
+      "type": "string",
+      "minLength": 1
     },
     "input_schema_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "output_schema_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

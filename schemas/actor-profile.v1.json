@@ -6,6 +6,23 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["actor", "build", "record", "cost", "input", "map"],
+  "if": {
+    "properties": { "cost": { "properties": { "mode": { "const": "compute" } }, "required": ["mode"] } }
+  },
+  "then": {
+    "properties": {
+      "cost": { "required": ["memory_mbytes", "timeout_secs"], "not": { "required": ["events"] } }
+    }
+  },
+  "else": {
+    "properties": {
+      "cost": {
+        "required": ["events"],
+        "not": { "anyOf": [{ "required": ["memory_mbytes"] }, { "required": ["timeout_secs"] }] }
+      },
+      "input": { "properties": { "aliases": { "required": ["limit"] } } }
+    }
+  },
   "properties": {
     "actor": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
     "build": { "description": "A pinned build NUMBER (N.N or N.N.N), never a tag such as latest or beta.", "type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
@@ -13,8 +30,22 @@
     "cost": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["cap_usd_per_run", "events"],
+      "required": ["cap_usd_per_run"],
       "properties": {
+        "mode": {
+          "description": "ppe (default): a pay-per-event Store Actor, capped by maxTotalChargeUsd. compute: your OWN Actor (owner == the token's user), capped by memory_mbytes x timeout_secs x harness compute_unit_usd.",
+          "enum": ["ppe", "compute"],
+          "default": "ppe"
+        },
+        "memory_mbytes": {
+          "description": "compute mode: the run's memory, sent on every run (an Apify size: a power of 2, 128..32768).",
+          "enum": [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+        },
+        "timeout_secs": {
+          "description": "compute mode: the run's timeout, sent on every run; the server kills the run at it.",
+          "type": "integer",
+          "minimum": 1
+        },
         "cap_usd_per_run": { "type": "number", "exclusiveMinimum": 0 },
         "events": {
           "description": "label -> Apify event name; each value must be a key of the lock's events.",
@@ -31,8 +62,8 @@
       "properties": {
         "defaults": { "type": "object" },
         "aliases": {
+          "description": "knob -> input property. A ppe profile requires `limit` (it bounds the projection); a compute profile does not (R-P2-2).",
           "type": "object",
-          "required": ["limit"],
           "additionalProperties": { "type": "string", "minLength": 1 }
         }
       }

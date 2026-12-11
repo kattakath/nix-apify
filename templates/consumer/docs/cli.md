@@ -31,7 +31,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
 | 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
-| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user) |
+| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |
@@ -93,6 +93,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 |---|---|---|---|
 | `owner/name` | value |  |  |
 | `--json` | flag |  |  |
+| `--mode` | `ppe\|compute` | `ppe` | ppe (default): a pay-per-event Actor; compute: your OWN Actor (owner == the token's user, else exit 4), capped by memory x timeout x harness.toml [budget] compute_unit_usd (required, exit 2) |
 
 ### `profile check`
 

@@ -43,6 +43,7 @@ class Harness:
     python_path: list[Path] = field(default_factory=list)
     require_any: list[str] = field(default_factory=list)  # safety-metadata hold: record fields
     require_rule: str | None = None  # the hold's rule id; set iff require_any is
+    compute_unit_usd: float | None = None  # $ per compute unit, for compute-mode profiles (R-P2-1)
 
     def __post_init__(self) -> None:
         # the schema's dependentRequired, again for library callers that build a Harness directly
@@ -90,4 +91,7 @@ def load_harness(path: Path) -> Harness:
         python_path=[path.parent / p for p in flt.get("python_path", [])],
         require_any=list(flt.get("require_any", [])),
         require_rule=flt.get("require_rule"),
+        compute_unit_usd=(
+            float(raw["budget"]["compute_unit_usd"]) if "compute_unit_usd" in raw["budget"] else None
+        ),
     )

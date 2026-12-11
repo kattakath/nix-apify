@@ -58,7 +58,9 @@ def test_profile_rejects_unknown_key(tmp_path):
 def test_lock_round_trip():
     lock = load_lock(LOCK)
     raw = json.loads(LOCK.read_text())
-    assert dataclasses.asdict(lock) == raw
+    # a PPE lock carries no compute fields; they load as None
+    compute_only = {"compute_unit_usd": None, "owner_user_id": None}
+    assert dataclasses.asdict(lock) == {**raw, **compute_only}
     assert lock.events == {"widget-result": 0.002, "widget-detail": 0.004}
 
 

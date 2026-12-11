@@ -17,6 +17,7 @@ from typing import Any
 
 import jsonschema
 
+from nix_apify import compute
 from nix_apify.api import ApifyApi
 from nix_apify.config import Harness
 from nix_apify.cost import projected_max
@@ -31,18 +32,20 @@ from nix_apify.errors import (
 )
 from nix_apify.filter import preflight
 from nix_apify.ledger import (
+    COMPUTE_FIELDS,
     PRICE_FIELDS,
     TERMINAL,
     Ledger,
     Prices,
     charge_unsettled,
-    price_fields,
     prices_of_lock,
+    run_line_fields,
     validate_run_id,
 )
 from nix_apify.normalize import NormalizeResult, canonical_ts, normalize_run, write_run_context
 from nix_apify.plan import Plan, check_cap, check_minimal_cap, make_plan, plan_hash_of, write_plan
 from nix_apify.pricing import (
+    COMPUTE,
     PPE,
     current_pricing,
     minimal_max_charge,
@@ -50,7 +53,14 @@ from nix_apify.pricing import (
     resolve_events,
     start_fee,
 )
-from nix_apify.profile import Lock, Profile, load_lock, load_profile, validate_against_lock
+from nix_apify.profile import (
+    Lock,
+    Profile,
+    check_pricing_model,
+    load_lock,
+    load_profile,
+    validate_against_lock,
+)
 
 DEFAULT_DEADLINE_S = 3600
 POLL_PAUSE_S = 2.0
@@ -86,11 +96,16 @@ def ts(moment: datetime) -> str:
 
 # --- plan re-validation (R28) ------------------------------------------------------------
 def revalidate_plan(plan: Plan, profile: Profile, lock: Lock) -> Plan:
-    """A stored plan against TODAY's lock: hash drift -> 5, bad input -> 2, over cap -> 3."""
-    if lock.pricing_model != PPE:
-        raise HarnessError(EXIT_PRICING, f"{plan.slug}: pricing model {lock.pricing_model!r} is not {PPE}")
+    """A stored plan against TODAY's lock: hash drift -> 5, bad input -> 2, over cap -> 3. A compute plan
+    must also carry today's profile memory and timeout (5 when the profile was resized: re-plan)."""
+    check_pricing_model(plan.slug, lock)
     validate_against_lock(profile, lock)  # one home for the profile <-> lock agreement rules
-    if plan_hash_of(plan.slug, lock.build_number, plan.canonical) != plan.plan_hash:
+    if (plan.memory_mbytes, plan.timeout_secs) != (profile.memory_mbytes, profile.timeout_secs):
+        raise HarnessError(
+            EXIT_DRIFT, f"{plan.slug}: plan {plan.plan_hash} memory/timeout differ from the profile; re-plan"
+        )
+    hashed = plan_hash_of(plan.slug, lock.build_number, plan.canonical, plan.memory_mbytes, plan.timeout_secs)
+    if hashed != plan.plan_hash:
         raise HarnessError(
             EXIT_DRIFT, f"{plan.slug}: plan {plan.plan_hash} no longer matches the lock; re-plan"
         )
@@ -261,9 +276,15 @@ def run(
                 f"monthly cap ${harness.monthly_usd:.2f} would be exceeded "
                 f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f})",
             )
-        check_live_prices(api, profile, lock, now())
+        if lock.pricing_model == COMPUTE:  # your own Actor: owner, pricing model and $/CU re-checked
+            compute.check_live(api, plan.slug, lock, harness.compute_unit_usd, now())
+            cap: dict[str, Any] = {"memory_mbytes": plan.memory_mbytes, "timeout_secs": plan.timeout_secs}
+        else:
+            check_live_prices(api, profile, lock, now())
+            cap = {"max_total_charge_usd": plan.cap_usd}
         prices = prices_of_lock(lock)
-        projected = price_fields(prices)  # the settled floor (ledger.charge_unsettled)
+        # the settled rule's basis (ledger.charge_unsettled): PPE prices, or the compute mode and size
+        projected = run_line_fields(lock, plan.memory_mbytes, plan.timeout_secs)
         intent_id = uuid.uuid4().hex
         ledger.append(  # write-ahead: a lost response or a crash still counts the run (R30)
             {
@@ -279,9 +300,7 @@ def run(
             }
         )
         try:
-            started = api.start_run(
-                lock.actor_id, plan.input, build=lock.build_number, max_total_charge_usd=plan.cap_usd
-            )
+            started = api.start_run(lock.actor_id, plan.input, build=lock.build_number, **cap)
         except HarnessError as err:
             if err.unprocessed:  # provably rejected before any run existed
                 ledger.append({"event": "cancelled", "ts": ts(now()), "intent_id": intent_id})
@@ -464,7 +483,7 @@ def resolve_intent(
                 "build": start["build"],
                 "projected_usd": start["projected_usd"],
                 "cap_usd": start["cap_usd"],
-                **{k: start[k] for k in PRICE_FIELDS if k in start},
+                **{k: start[k] for k in (*PRICE_FIELDS, *COMPUTE_FIELDS) if k in start},
             }
         )
 

@@ -152,10 +152,35 @@ class ApifyApi:
     def build(self, build_id: str) -> dict[str, Any]:
         return self._data("GET", f"/actor-builds/{_quote(build_id)}")
 
+    def me(self) -> dict[str, Any]:
+        """The token's user (`GET /users/me`): its `id` is matched against an Actor's `userId`."""
+        return self._data("GET", "/users/me")
+
     def start_run(
-        self, actor_id: str, input: dict[str, Any], build: str, max_total_charge_usd: float
+        self,
+        actor_id: str,
+        input: dict[str, Any],
+        build: str,
+        max_total_charge_usd: float | None = None,
+        *,
+        memory_mbytes: int | None = None,
+        timeout_secs: int | None = None,
     ) -> dict[str, Any]:
-        query = {"build": build, "maxTotalChargeUsd": max_total_charge_usd}
+        """Start a CAPPED run: pay-per-event sends `maxTotalChargeUsd`; compute sends `memory` and `timeout`
+        (both). Anything else (no cap, half a compute cap, or both kinds) is refused before any request."""
+        sized = memory_mbytes is not None and timeout_secs is not None
+        priced = max_total_charge_usd is not None
+        if priced == sized or (not sized and (memory_mbytes is not None or timeout_secs is not None)):
+            raise HarnessError(  # refused before any request: provably no run (a caller may cancel)
+                EXIT_USAGE,
+                "a run needs exactly one cap: maxTotalChargeUsd, or memory and timeout",
+                unprocessed=True,
+            )
+        query: dict[str, Any] = {"build": build}
+        if priced:
+            query["maxTotalChargeUsd"] = max_total_charge_usd
+        else:
+            query.update(memory=memory_mbytes, timeout=timeout_secs)
         return self._data("POST", f"/acts/{_quote(actor_id.replace('/', '~'))}/runs", query, input)
 
     def get_run(self, run_id: str, wait_s: int = MAX_WAIT_S) -> dict[str, Any]:

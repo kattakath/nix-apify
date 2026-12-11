@@ -4,7 +4,7 @@ EXIT_OK = 0
 EXIT_FAILURE = 1  # generic failure
 EXIT_USAGE = 2  # usage / config error
 EXIT_COST = 3  # cost refusal (per-run or monthly cap)
-EXIT_PRICING = 4  # unsupported pricing (not pay-per-event, or platform usage billed to the user)
+EXIT_PRICING = 4  # unsupported pricing (not PPE, user-billed platform usage, compute not on your own)
 EXIT_DRIFT = 5  # live Actor differs from its lock
 EXIT_UPSTREAM = 6  # upstream run did not end SUCCEEDED
 EXIT_FILTER = 7  # record filter failed closed
@@ -16,7 +16,8 @@ EXIT_CODES: dict[int, str] = {
     EXIT_USAGE: "usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset)",
     EXIT_COST: "cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, "
     "or no limit to project from",
-    EXIT_PRICING: "unsupported pricing (not pay-per-event, or platform usage billed to the user)",
+    EXIT_PRICING: "unsupported pricing (not pay-per-event, or platform usage billed to the user; "
+    "compute mode on an Actor the token's user does not own)",
     EXIT_DRIFT: "drift: the live Actor (or the profile) differs from its lock",
     EXIT_UPSTREAM: "the upstream run did not end SUCCEEDED",
     EXIT_FILTER: "the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid)",

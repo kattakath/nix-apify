@@ -25,10 +25,17 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   exceeded, for a `MAX`-tier lock) is preliminary, and `ledger reconcile` re-reads this month's runs
   to record the charge once it lands. Ledgers written before this rule have no charged event counts:
   their finished runs count at the cap until one `ledger reconcile` in the current month.
-- **Pay-per-event only.** Any other pricing model, or platform usage billed to the user, is refused
+- **Pay-per-event only (for other people's Actors).** Any other pricing model, or platform usage billed to the user, is refused
   (exit 4). A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
   schemas, prices and minimum charge cap; `profile check` reports drift (exit 5), and every paid run
   re-checks the live Actor's id and prices before it starts.
+- **Your own Actors: a compute cap.** A run of an Actor the token's user owns is billed as compute,
+  where `maxTotalChargeUsd` does not bind. `profile add --mode compute <owner/name>` locks it (owner
+  checked via `GET /users/me`, else exit 4) at `harness.toml [budget] compute_unit_usd` (Apify has no
+  API for that price; missing: exit 2). Every run sends `memory` and `timeout`; the projection is
+  memory GB x timeout h x $/CU. A run re-checks the owner, refuses (exit 5) when the Actor turned
+  pay-per-event or the declared $/CU rose above the lock's, and counts at its cap until its charge
+  is reported and above $0.
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
   fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
   `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` (the first arm that is not null, so `[]` and
@@ -113,7 +120,7 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
 | 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
-| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user) |
+| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |

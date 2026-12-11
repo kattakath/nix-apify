@@ -27,6 +27,13 @@
       "minLength": 1,
       "maxLength": 64
     },
+    "pricing_model": {
+      "description": "COMPUTE on a compute run's starting/started line (your own Actor); absent on a pay-per-event line. A compute charge is settled once it is reported and above $0.",
+      "const": "COMPUTE"
+    },
+    "memory_mbytes": { "description": "Compute runs: the memory sent with the run.", "type": "integer", "minimum": 128 },
+    "timeout_secs": { "description": "Compute runs: the timeout sent with the run.", "type": "integer", "minimum": 1 },
+    "compute_unit_usd": { "description": "Compute runs: the locked $ per compute unit the run was projected with.", "type": "number", "exclusiveMinimum": 0 },
     "charged_event_counts": {
       "description": "The run's chargedEventCounts: event name -> times charged. Absent when the run object had none or any entry was unreadable; a charge without counts, or below start fee + count x price, is unsettled.",
       "type": "object",
@@ -52,8 +59,13 @@
         "cap_usd": { "type": "number", "minimum": 0 },
         "start_fee_usd": { "$ref": "#/$defs/start_fee_usd" },
         "event_prices": { "$ref": "#/$defs/event_prices" },
-        "price_tier": { "$ref": "#/$defs/price_tier" }
-      }
+        "price_tier": { "$ref": "#/$defs/price_tier" },
+        "pricing_model": { "$ref": "#/$defs/pricing_model" },
+        "memory_mbytes": { "$ref": "#/$defs/memory_mbytes" },
+        "timeout_secs": { "$ref": "#/$defs/timeout_secs" },
+        "compute_unit_usd": { "$ref": "#/$defs/compute_unit_usd" }
+      },
+      "dependentRequired": { "pricing_model": ["memory_mbytes", "timeout_secs", "compute_unit_usd"] }
     },
     {
       "description": "An intent whose start request provably did not create a run.",
@@ -83,8 +95,13 @@
         "cap_usd": { "type": "number", "minimum": 0 },
         "start_fee_usd": { "$ref": "#/$defs/start_fee_usd" },
         "event_prices": { "$ref": "#/$defs/event_prices" },
-        "price_tier": { "$ref": "#/$defs/price_tier" }
-      }
+        "price_tier": { "$ref": "#/$defs/price_tier" },
+        "pricing_model": { "$ref": "#/$defs/pricing_model" },
+        "memory_mbytes": { "$ref": "#/$defs/memory_mbytes" },
+        "timeout_secs": { "$ref": "#/$defs/timeout_secs" },
+        "compute_unit_usd": { "$ref": "#/$defs/compute_unit_usd" }
+      },
+      "dependentRequired": { "pricing_model": ["memory_mbytes", "timeout_secs", "compute_unit_usd"] }
     },
     {
       "description": "The run ended. charged_event_counts is absent only on lines written before it was recorded; such a line at $0 counts at the cap until settled.",

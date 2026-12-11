@@ -15,9 +15,8 @@ from typing import Any
 import jsonschema
 
 from nix_apify.cost import projected_max
-from nix_apify.errors import EXIT_COST, EXIT_PRICING, EXIT_USAGE, HarnessError
-from nix_apify.pricing import PPE
-from nix_apify.profile import Lock, Profile, validate_against_lock
+from nix_apify.errors import EXIT_COST, EXIT_USAGE, HarnessError
+from nix_apify.profile import Lock, Profile, check_pricing_model, validate_against_lock
 
 _HASH_RE = re.compile(r"^[0-9a-f]{16}$")
 
@@ -31,6 +30,8 @@ class Plan:
     limit: int
     projected_usd: float
     cap_usd: float
+    memory_mbytes: int | None = None  # compute: the run's memory and timeout (in the plan hash)
+    timeout_secs: int | None = None
 
 
 def _parse_knob(name: str, raw: str, declared: Any) -> Any:
@@ -71,8 +72,7 @@ def _resolve_limit(profile: Profile, lock: Lock, field: str, knobs: dict[str, An
 
 
 def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knobs: list[str]) -> Plan:
-    if lock.pricing_model != PPE:
-        raise HarnessError(EXIT_PRICING, f"{profile.slug}: pricing model {lock.pricing_model!r} is not {PPE}")
+    check_pricing_model(profile.slug, lock)
     validate_against_lock(profile, lock)
 
     parsed: dict[str, Any] = {}
@@ -84,13 +84,15 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
         declared = lock.input_schema.get("properties", {}).get(profile.aliases[name], {}).get("type")
         parsed[name] = _parse_knob(name, raw, declared)
 
-    limit_field = profile.aliases["limit"]
-
     inp = dict(profile.input_defaults)
     for name, value in parsed.items():
         inp[profile.aliases[name]] = value
-    limit = _resolve_limit(profile, lock, limit_field, parsed)
-    inp[limit_field] = limit
+    # a compute run is bounded by its timeout, not its items (R-P2-2): its limit is optional, 0 = none
+    limit = 0
+    if profile.mode == "ppe" or "limit" in parsed:
+        limit_field = profile.aliases["limit"]
+        limit = _resolve_limit(profile, lock, limit_field, parsed)
+        inp[limit_field] = limit
 
     errors = sorted(
         jsonschema.Draft202012Validator(lock.input_schema).iter_errors(inp),
@@ -104,13 +106,22 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
     projected = projected_max(profile, lock, limit)
     check_cap(profile, lock, projected)
     canonical = _canonical(inp)
-    plan_hash = plan_hash_of(profile.slug, lock.build_number, canonical)
-    return Plan(profile.slug, inp, canonical, plan_hash, limit, projected, profile.cap_usd_per_run)
+    memory, timeout = profile.memory_mbytes, profile.timeout_secs
+    plan_hash = plan_hash_of(profile.slug, lock.build_number, canonical, memory, timeout)
+    return Plan(
+        profile.slug, inp, canonical, plan_hash, limit, projected, profile.cap_usd_per_run, memory, timeout
+    )
 
 
-def plan_hash_of(slug: str, build: str, canonical: str) -> str:
-    """The ONE plan-hash formula (make_plan writes it, revalidate_plan re-derives it)."""
-    return hashlib.sha256((slug + build + canonical).encode("utf-8")).hexdigest()[:16]
+def plan_hash_of(
+    slug: str, build: str, canonical: str, memory_mbytes: int | None = None, timeout_secs: int | None = None
+) -> str:
+    """The ONE plan-hash formula (make_plan writes it, revalidate_plan re-derives it). A compute plan also
+    binds its memory and timeout; a ppe plan (neither) hashes exactly as before."""
+    sized = (
+        "" if memory_mbytes is None and timeout_secs is None else f"|compute:{memory_mbytes}:{timeout_secs}"
+    )
+    return hashlib.sha256((slug + build + canonical + sized).encode("utf-8")).hexdigest()[:16]
 
 
 def check_minimal_cap(profile: Profile, minimal: Any) -> None:

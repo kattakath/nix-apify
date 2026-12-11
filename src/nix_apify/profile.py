@@ -7,14 +7,17 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
-from nix_apify.pricing import PPE
+from nix_apify.pricing import COMPUTE, PPE
 from nix_apify.transforms import TransformError, parse_spec, source_paths
+
+# a profile's [cost] mode -> the lock pricing_model it must sit on
+MODE_MODEL = {"ppe": PPE, "compute": COMPUTE}
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,9 @@ class Profile:
     aliases: dict[str, str] = field(default_factory=dict)
     map: dict[str, str] = field(default_factory=dict)
     drop: list[str] = field(default_factory=list)
+    mode: Literal["ppe", "compute"] = "ppe"  # [cost] mode: compute = your own Actor (R-P2-2)
+    memory_mbytes: int | None = None  # compute: sent as the run's `memory`
+    timeout_secs: int | None = None  # compute: sent as the run's `timeout`
 
 
 @dataclass(frozen=True)
@@ -47,6 +53,8 @@ class Lock:
     input_schema: dict[str, Any]
     output_fields: list[str]
     locked_at: str
+    compute_unit_usd: float | None = None  # COMPUTE locks: $ per compute unit at lock time (R-P2-1)
+    owner_user_id: str | None = None  # COMPUTE locks: the Actor's userId == the token's user
 
 
 def _validate(raw: Any, schema_name: str, label: str) -> None:
@@ -111,17 +119,21 @@ def load_profile(path: Path) -> Profile:
     inp = raw["input"]
     slug = path.name.removesuffix(".toml")
     _check_map(slug, mapping, drop)
+    cost = raw["cost"]
     return Profile(
         slug=path.name.removesuffix(".toml"),
         actor=raw["actor"],
         build=raw["build"],
         record=raw["record"],
-        cap_usd_per_run=float(raw["cost"]["cap_usd_per_run"]),
-        per_item_events=list(raw["cost"]["events"].values()),
+        cap_usd_per_run=float(cost["cap_usd_per_run"]),
+        per_item_events=list(cost.get("events", {}).values()),  # the schema requires events for ppe
         input_defaults=dict(inp.get("defaults", {})),
         aliases=dict(inp["aliases"]),
         map=mapping,
         drop=drop,
+        mode=cost.get("mode", "ppe"),
+        memory_mbytes=cost.get("memory_mbytes"),
+        timeout_secs=cost.get("timeout_secs"),
     )
 
 
@@ -166,9 +178,8 @@ def validate_profile(root: Path, slug: str, knobs: list[str]) -> Profile:
     actors = Path(root) / "actors"
     profile = load_profile(actors / f"{slug}.toml")
     lock = load_lock(actors / f"{slug}.lock.json")
+    check_pricing_model(slug, lock)
     validate_against_lock(profile, lock)
-    if lock.pricing_model != PPE:
-        raise HarnessError(EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is not {PPE}")
     # `limit` is schema-required and read by plan whether or not it is a declared knob
     undeclared = sorted(set(profile.aliases) - set(knobs) - {"limit"})
     if undeclared:
@@ -185,11 +196,24 @@ def validate_profile(root: Path, slug: str, knobs: list[str]) -> Profile:
     return profile
 
 
+def check_pricing_model(slug: str, lock: Lock) -> None:
+    """A lock must be PPE or COMPUTE (the only two capped paths); anything else exits 4."""
+    if lock.pricing_model not in (PPE, COMPUTE):
+        raise HarnessError(EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is not {PPE}")
+
+
 def validate_against_lock(profile: Profile, lock: Lock) -> None:
-    """Profile and lock must describe the same pinned build and the profile's events must be priced."""
+    """Profile and lock must describe the same pinned build, the profile's mode must sit on the lock's
+    pricing model, and the profile's events must be priced."""
     if profile.actor != lock.actor:
         raise HarnessError(
             EXIT_USAGE, f"{profile.slug}: lock is for {lock.actor}, profile for {profile.actor}"
+        )
+    if MODE_MODEL.get(profile.mode) != lock.pricing_model:
+        raise HarnessError(
+            EXIT_USAGE,
+            f"{profile.slug}: profile mode {profile.mode!r} does not match lock pricing model "
+            f"{lock.pricing_model!r}",
         )
     if profile.build != lock.build_number:
         raise HarnessError(
