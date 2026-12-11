@@ -31,7 +31,7 @@ def _harness(**kw):
 def _profile():
     return Profile(
         slug="widget-finder", actor="example/widget-finder", build="1.2.3", record="widget.v1",
-        cap_usd_per_run=0.5, per_item_events=["widget-result"],
+        cap_usd_per_run=0.5, events={"result": "widget-result"},
         map={"id": "id", "title": "title", "rating": "rating|int", "category": "category"},
     )  # fmt: skip
 

@@ -15,5 +15,10 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Notes
 
+- Numbers in the export are plain JSON numbers and may be written in exponent form (for example `5e-05`):
+  consumers must parse numbers, not match their text.
+- The dirty check covers only what the export reads (`actors/`, `records/`, `harness.toml`), and git runs
+  with `-C <consumer root>`.
+
 - `transforms.py`'s map grammar is a `profiles.v1` compatibility surface: any grammar change is a
   compatibility event for external interpreters.

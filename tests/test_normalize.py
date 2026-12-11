@@ -20,7 +20,7 @@ CONTRACT = json.loads(CONTRACT_FILE.read_text())
 def make_profile(**kw):
     base = dict(
         slug="widget-finder", actor="example/widget-finder", build="1.2.3", record="widget.v1",
-        cap_usd_per_run=0.5, per_item_events=["widget-result"],
+        cap_usd_per_run=0.5, events={"result": "widget-result"},
         map={
             "id": "id", "title": "title", "url": "url",
             "duration_s": "stats.length|int", "uploaded_at": "posted|iso8601",

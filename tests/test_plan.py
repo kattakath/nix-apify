@@ -27,7 +27,7 @@ def lock():
 
 def test_projected_max_worst_case(profile, lock):
     lk = dataclasses.replace(lock, events={"Result": 0.008, "Detail record": 0.009231}, start_fee_usd=0.00005)
-    pr = dataclasses.replace(profile, per_item_events=["Result", "Detail record"])
+    pr = dataclasses.replace(profile, events={"result": "Result", "detail": "Detail record"})
     assert projected_max(pr, lk, 10) == 0.17236
 
 
@@ -101,7 +101,7 @@ def test_validation_error_never_echoes_value(profile, lock):
 
 def test_projected_max_rounds_up(profile, lock):
     lk = dataclasses.replace(lock, events={"widget-result": 0.009281}, start_fee_usd=0)
-    pr = dataclasses.replace(profile, per_item_events=["widget-result"])
+    pr = dataclasses.replace(profile, events={"result": "widget-result"})
     assert projected_max(pr, lk, 1) == 0.00929
     lk = dataclasses.replace(lock, events={"widget-result": 0.000001}, start_fee_usd=0)
     assert projected_max(pr, lk, 1) == 0.00001
@@ -110,7 +110,7 @@ def test_projected_max_rounds_up(profile, lock):
 def test_true_over_cap_by_a_hair_exit_3(profile, lock):
     # true 0.500004 would round to 0.5 and slip under a 0.50 cap
     lk = dataclasses.replace(lock, events={"widget-result": 0.1000008}, start_fee_usd=0)
-    pr = dataclasses.replace(profile, per_item_events=["widget-result"], cap_usd_per_run=0.5)
+    pr = dataclasses.replace(profile, events={"result": "widget-result"}, cap_usd_per_run=0.5)
     with pytest.raises(HarnessError) as e:
         make_plan(pr, lk, {"limit": "5"}, KNOBS)
     assert e.value.code == EXIT_COST

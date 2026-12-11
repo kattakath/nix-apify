@@ -1,9 +1,10 @@
 """`profiles export`: the profiles.v1 document an external map interpreter reads."""
 
 import json
+import os
 import shutil
 import subprocess
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 
 import jsonschema
@@ -80,17 +81,21 @@ def test_export_is_byte_identical_and_canonical(consumer, capsys):
     assert first == json.dumps(json.loads(first), sort_keys=True, indent=2) + "\n"
 
 
-def test_export_cost_matches_projected_max_for_every_ppe_profile(consumer, capsys):
+@pytest.mark.parametrize("limit", [10, 7])
+def test_export_cost_matches_projected_max_for_every_ppe_profile(consumer, capsys, limit):
     doc = exported(consumer, capsys)
-    limit = 10
+    priced = 0
     for slug in profile_slugs(consumer / "actors"):
         profile = load_profile(consumer / "actors" / f"{slug}.toml")
         lock = load_lock(consumer / "actors" / f"{slug}.lock.json")
         cost = doc["profiles"][slug]["cost"]
         per_item = sum((Decimal(str(e["price_usd"])) for e in cost["events"].values()), Decimal(0))
+        priced += per_item > 0
         total = limit * per_item + Decimal(str(cost["start_usd"]))
-        assert float(total) == pytest.approx(projected_max(profile, lock, limit), abs=1e-9), slug
+        exact = float(total.quantize(Decimal("0.00001"), rounding=ROUND_CEILING))
+        assert exact == projected_max(profile, lock, limit), slug
         assert cost["price_tier"] == lock.price_tier
+    assert priced >= 1
 
 
 def test_export_to_file_is_atomic_and_matches_stdout(consumer, capsys, tmp_path):
@@ -101,6 +106,9 @@ def test_export_to_file_is_atomic_and_matches_stdout(consumer, capsys, tmp_path)
     export(consumer)
     assert out.read_text() == capsys.readouterr().out
     assert [p.name for p in out.parent.iterdir()] == ["profiles.json"]  # no temp file left behind
+    umask = os.umask(0)
+    os.umask(umask)
+    assert (out.stat().st_mode & 0o777) == (0o666 & ~umask)  # not mkstemp's private 0600
 
 
 def test_export_compute_profile_has_a_compute_tier_and_no_events(consumer, capsys):
@@ -114,7 +122,7 @@ def test_export_compute_profile_has_a_compute_tier_and_no_events(consumer, capsy
     doc = exported(consumer, capsys)
     jsonschema.Draft202012Validator(SCHEMA).validate(doc)
     cost = doc["profiles"]["own-widget"]["cost"]
-    assert cost == {"cap_usd_per_run": 0.1, "price_tier": "COMPUTE", "start_usd": 0, "events": {}}
+    assert cost == {"cap_usd_per_run": 0.1, "price_tier": "COMPUTE", "start_usd": 0.0, "events": {}}
 
 
 def test_mixed_record_contracts_exit_2_naming_the_slugs(consumer, capsys):
@@ -127,7 +135,7 @@ def test_mixed_record_contracts_exit_2_naming_the_slugs(consumer, capsys):
 
 
 def test_dirty_tree_refused_unless_allowed(consumer, capsys):
-    (consumer / "README.txt").write_text("scratch\n")
+    (consumer / "harness.toml").write_text((consumer / "harness.toml").read_text() + "# edit\n")
     assert export(consumer) == EXIT_USAGE
     assert "dirty" in capsys.readouterr().err
     assert export(consumer, "--allow-dirty") == EXIT_OK
@@ -165,3 +173,40 @@ def test_schema_failure_exit_2_names_pointer_and_keyword_only(consumer, capsys, 
     err = capsys.readouterr().err
     assert "/profiles/*/cost/start_usd: required" in err or "start_usd" in err
     assert "SECRET-VALUE" not in err
+
+
+def test_dirty_check_covers_what_export_reads_in_a_subdirectory(tmp_path, capsys):
+    repo = tmp_path / "mono"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    sub = repo / "apps" / "widgets"
+    shutil.copytree(EXAMPLE, sub)
+    (repo / "other.txt").write_text("x\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    head = git(repo, "rev-parse", "HEAD")
+    assert exported(sub, capsys)["source_commit"] == head
+    (repo / "other.txt").write_text("changed\n")  # outside what the export reads
+    (sub / "profiles.json").write_text("{}\n")  # an untracked export file elsewhere
+    assert export(sub) == EXIT_OK
+    capsys.readouterr()
+    (sub / "actors" / "new.toml").write_text("x = 1\n")  # untracked, inside actors/
+    assert export(sub) == EXIT_USAGE
+    assert "dirty" in capsys.readouterr().err
+
+
+def test_untracked_export_output_in_the_consumer_does_not_make_it_dirty(consumer, capsys):
+    out = consumer / "profiles.json"
+    assert export(consumer, "--out", str(out)) == EXIT_OK
+    assert export(consumer, "--out", str(out)) == EXIT_OK  # the file the first run left is untracked
+    capsys.readouterr()
+
+
+def test_token_never_appears(consumer, capsys, monkeypatch):
+    monkeypatch.setenv("APIFY_TOKEN", "sentinel-token-value")
+    export(consumer)
+    captured = capsys.readouterr()
+    assert "sentinel-token-value" not in captured.out + captured.err
+    (consumer / "harness.toml").write_text((consumer / "harness.toml").read_text() + "# edit\n")
+    export(consumer)
+    assert "sentinel-token-value" not in capsys.readouterr().err

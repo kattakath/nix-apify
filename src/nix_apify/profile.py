@@ -27,7 +27,7 @@ class Profile:
     build: str
     record: str
     cap_usd_per_run: float
-    per_item_events: list[str]  # Apify event names (values of [cost] events)
+    events: dict[str, str]  # [cost] events as written: label -> Apify event name
     input_defaults: dict[str, Any] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     map: dict[str, str] = field(default_factory=dict)
@@ -35,6 +35,12 @@ class Profile:
     mode: Literal["ppe", "compute"] = "ppe"  # [cost] mode: compute = your own Actor (R-P2-2)
     memory_mbytes: int | None = None  # compute: sent as the run's `memory`
     timeout_secs: int | None = None  # compute: sent as the run's `timeout`
+
+    @property
+    def per_item_events(self) -> list[str]:
+        """The Apify event names, in order (the values of `events`): the ONE source is `events`."""
+        return list(self.events.values())
+
     events: dict[str, str] = field(
         default_factory=dict
     )  # [cost] events as written: label -> Apify event name
@@ -129,8 +135,7 @@ def load_profile(path: Path) -> Profile:
         build=raw["build"],
         record=raw["record"],
         cap_usd_per_run=float(cost["cap_usd_per_run"]),
-        per_item_events=list(cost.get("events", {}).values()),  # the schema requires events for ppe
-        events=dict(cost.get("events", {})),
+        events=dict(cost.get("events", {})),  # the schema requires events for ppe
         input_defaults=dict(inp.get("defaults", {})),
         aliases=dict(inp["aliases"]),
         map=mapping,

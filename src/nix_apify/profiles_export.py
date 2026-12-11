@@ -28,9 +28,13 @@ VERSION = "profiles.v1"
 MAX_REPORTED = 50
 
 
+# What the export reads: the dirty check covers exactly these, relative to the consumer root.
+READS = ("actors", "records", "harness.toml")
+
+
 def _git(root: Path, *args: str) -> str:
     try:
-        done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
     except OSError:
         raise HarnessError(EXIT_USAGE, "git is not available") from None
     if done.returncode != 0:
@@ -39,10 +43,15 @@ def _git(root: Path, *args: str) -> str:
 
 
 def source_commit(root: Path, allow_dirty: bool) -> str:
-    """The consumer's full HEAD sha; a dirty tree is refused (exit 2) unless allow_dirty."""
+    """The full HEAD sha of the consumer root's repository. Unless allow_dirty, a change (tracked or
+    untracked) under what the export reads (actors/, records/, harness.toml) exits 2; nothing else does."""
     sha = _git(root, "rev-parse", "HEAD").strip()
-    if not allow_dirty and _git(root, "status", "--porcelain").strip():
-        raise HarnessError(EXIT_USAGE, "the consumer tree is dirty; commit first or pass --allow-dirty")
+    dirty = _git(root, "status", "--porcelain", "--untracked-files=normal", "--", *READS)
+    if not allow_dirty and dirty.strip():
+        raise HarnessError(
+            EXIT_USAGE,
+            "actors/, records/ or harness.toml have uncommitted changes; commit or pass --allow-dirty",
+        )
     return sha
 
 
@@ -51,7 +60,7 @@ def _cost(profile: Profile, lock: Lock) -> dict[str, Any]:
         return {
             "cap_usd_per_run": profile.cap_usd_per_run,
             "price_tier": COMPUTE,
-            "start_usd": 0,
+            "start_usd": 0.0,
             "events": {},
         }
     return {
@@ -125,6 +134,9 @@ def write_atomic(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)  # mkstemp makes it 0600; a plain write would honour the umask
         os.replace(tmp, path)
     except OSError:
         Path(tmp).unlink(missing_ok=True)
