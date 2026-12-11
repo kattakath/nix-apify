@@ -64,17 +64,22 @@ def charge_floor(counts: dict[str, Any], prices: Prices) -> float:
 def charge_unsettled(charged: Any, counts: Any, prices: Prices | None) -> bool:
     """THE settled rule (month-to-date, the post-run polls, reconcile, summaries). A charge is unsettled
     when there is no figure, no readable counts, or the figure does not cover its own counts at the
-    projection prices; under a MAX-tier lock, a run that charged events must also cost MORE than the
-    start fee. Without prices (a legacy line and no lock to read) only a $0 figure is unsettled."""
+    projection prices; a run that charged an event the floor prices at 0 (every event under a MAX-tier
+    lock, an event the lock does not price under any tier) must cost strictly MORE than the floor.
+    Without prices (a legacy line and no lock to read) only a $0 figure is unsettled."""
     if charged is None or not isinstance(counts, dict):
         return True
     if prices is None:
         return charged == 0
     charged = float(charged)
-    if charged + SETTLE_EPSILON < charge_floor(counts, prices):
+    floor = charge_floor(counts, prices)
+    if charged + SETTLE_EPSILON < floor:
         return True
-    events_charged = sum(float(n) for n in _counted(counts).values()) > 0
-    return prices[2] == MAX and events_charged and charged <= prices[0] + SETTLE_EPSILON
+    # events the floor priced at 0 (all of them under MAX; any the lock does not price under every tier)
+    # have landed only if the charge is strictly above the floor
+    fee, events, tier = prices
+    zero_priced = [n for name, n in _counted(counts).items() if tier == MAX or name not in events]
+    return sum(float(n) for n in zero_priced) > 0 and charged <= floor + SETTLE_EPSILON
 
 
 def validate_run_id(run_id: str) -> str:

@@ -102,7 +102,7 @@
       }
     },
     {
-      "description": "A later re-read of a finished run's charge (`ledger reconcile`). The latest one overrides the finished charge; the unsettled rule still applies to it.",
+      "description": "A later re-read of a finished run's charge (`ledger reconcile`). While the latest charge line is unsettled the run counts at its cap; otherwise the highest settled figure counts (a lower one is never appended). A null charge marks a run running again.",
       "type": "object",
       "additionalProperties": false,
       "required": ["event", "ts", "run_id", "charged_usd"],

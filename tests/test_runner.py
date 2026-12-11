@@ -913,6 +913,28 @@ def test_a_max_tier_floor_is_the_start_fee(ledger, tier, charged, mtd):
     assert ledger.month_to_date(NOW) == pytest.approx(mtd)
 
 
+@pytest.mark.parametrize(
+    ("tier", "charged", "mtd"),
+    [
+        ("FLAT", 0.08005, 0.5),  # exactly the priced floor, but the unpriced event must add something
+        ("FLAT", 0.081, 0.081),  # strictly above the floor: settled
+        ("MAX", 0.00005, 0.5),  # MAX: the floor is the start fee, and it must be exceeded
+        ("MAX", 0.0001, 0.0001),
+    ],
+)
+def test_an_unpriced_counted_event_needs_a_charge_above_the_floor(ledger, tier, charged, mtd):
+    # N2: an event the lock does not price adds 0 to the floor, so the floor alone cannot prove it landed
+    ledger.append(_priced("n2", price_tier=tier))
+    ledger.append(_finished("n2", charged=charged, counts={"widget-result": 40, "unpriced-event": 3}))
+    assert ledger.month_to_date(NOW) == pytest.approx(mtd)
+
+
+def test_a_counted_start_event_is_not_unpriced(ledger):
+    ledger.append(_priced("n3"))
+    ledger.append(_finished("n3", charged=0.08005, counts={"widget-result": 40, "apify-actor-start": 1}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.08005)
+
+
 def test_max_tier_with_nothing_counted_needs_only_the_start_fee(ledger):
     ledger.append(_priced("t2", price_tier="MAX"))
     ledger.append(_finished("t2", charged=0.00005, counts={"widget-result": 0}))
