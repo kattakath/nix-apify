@@ -12,11 +12,13 @@ from pathlib import Path
 from nix_apify import __version__
 from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness
-from nix_apify.errors import EXIT_OK, EXIT_USAGE, HarnessError
+from nix_apify.errors import EXIT_DRIFT, EXIT_OK, EXIT_USAGE, HarnessError
 from nix_apify.ledger import Ledger
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile
+from nix_apify.profile_add import add as profile_add
+from nix_apify.profile_add import check as profile_check
 from nix_apify.runner import fetch, reconcile, refresh, resolve_intent, revalidate_plan, run, utc_now
 
 
@@ -62,6 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("spend", help="$ per profile for a month")
     sp.add_argument("--month", metavar="YYYY-MM")
     sp.add_argument("--json", action="store_true")
+    pf = sub.add_parser("profile", help="add a profile from a live Actor, or check profiles for drift")
+    pfs = pf.add_subparsers(dest="profile_command", required=True)
+    pa = pfs.add_parser("add", help="write a draft profile and its lock from <owner/name>")
+    pa.add_argument("actor", metavar="owner/name")
+    pa.add_argument("--json", action="store_true")
+    pc = pfs.add_parser("check", help="compare locks with the live Actors (exit 5 on drift)")
+    pc.add_argument("slugs", nargs="*", metavar="slug")
+    pc.add_argument("--json", action="store_true")
     return p
 
 
@@ -256,6 +266,31 @@ def cmd_normalize(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_profile(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    actors = args.harness.parent / "actors"
+    api = _api(harness)
+    if args.profile_command == "add":
+        toml_path, lock_path = profile_add(args.actor, actors, harness.knobs, api)
+        slug = toml_path.stem
+        summary = {"slug": slug, "profile": str(toml_path), "lock": str(lock_path)}
+        return _emit(args, summary, [f"slug: {slug}", f"profile: {toml_path}", f"lock: {lock_path}"])
+    slugs = [_slug(s) for s in args.slugs] or sorted(
+        p.name.removesuffix(".lock.json") for p in actors.glob("*.lock.json")
+    )
+    drifted = {slug: profile_check(slug, actors, api).changed for slug in slugs}
+    drifted = {k: v for k, v in drifted.items() if v}
+    shown: dict[str, list[str]] = {}
+    for slug, fields in drifted.items():  # keep the --json summary under 1 KB
+        if len(json.dumps({**shown, slug: fields}, sort_keys=True)) > 800:
+            break
+        shown[slug] = fields
+    summary = {"checked": len(slugs), "drift": shown, "drift_total": len(drifted)}
+    lines = [f"{s}: drift: {', '.join(drifted[s])}" if s in drifted else f"{s}: ok" for s in slugs]
+    _emit(args, summary, lines or ["no locks found"])
+    return EXIT_DRIFT if drifted else EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
@@ -268,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
             "refresh": cmd_refresh,
             "ledger": cmd_ledger,
             "spend": cmd_spend,
+            "profile": cmd_profile,
         }.get(command or "")
         if handler:
             return handler(args)
