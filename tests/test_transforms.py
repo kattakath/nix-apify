@@ -8,10 +8,23 @@ NOW = datetime(2026, 12, 11, 0, 0, tzinfo=UTC)
 
 
 def test_registry_exact():
+    """TRANSFORMS is the ONE registry of pipeline transforms; the two call forms are separate."""
+    from nix_apify.transforms import CALLS
+
     assert set(TRANSFORMS) == {
         "int", "float", "bool", "iso8601", "relative_ago", "minutes_to_s",
-        "list", "lower", "first", "str", "coalesce", "const",
+        "list", "lower", "first", "str",
     }  # fmt: skip
+    assert CALLS == ("coalesce", "const")
+    for call in CALLS:  # a call form is never a pipeline step
+        with pytest.raises(TransformError):
+            apply(f"a|{call}", {"a": 1})
+
+
+def test_call_then_spaced_pipe():
+    assert apply("coalesce(a, b) |lower", {"b": "X"}) == "x"
+    assert apply("coalesce(a, b)  | lower", {"b": "X"}) == "x"
+    assert apply("const(Q) |lower", {}) == "q"
 
 
 def test_int_float():

@@ -199,14 +199,6 @@ def get_path(item: Any, path: str) -> Any:
     return cur
 
 
-def _coalesce(item: dict, *paths: str) -> Any:
-    for p in paths:
-        v = get_path(item, p)
-        if v is not None:
-            return v
-    return None
-
-
 def _const(raw: str) -> Any:
     s = raw.strip()
     if s in ("true", "false"):
@@ -224,6 +216,7 @@ def _const(raw: str) -> Any:
     return s
 
 
+# The ONE registry of pipeline transforms (`source|t1|t2`): every chain name is checked against it.
 TRANSFORMS: dict[str, Callable] = {
     "int": _int,
     "float": _float,
@@ -235,12 +228,12 @@ TRANSFORMS: dict[str, Callable] = {
     "lower": _lower,
     "first": _first,
     "str": _str,
-    "coalesce": _coalesce,
-    "const": _const,
 }
 
-_CALL = re.compile(r"^(coalesce|const)\(")
-_VALUE_TRANSFORMS = {k for k in TRANSFORMS if k not in ("coalesce", "const")}
+# The two CALL forms, which start a spec and are never pipeline steps: `coalesce(arm, ...)` (each arm a
+# full spec) and `const(literal)`.
+CALLS = ("coalesce", "const")
+_CALL = re.compile(r"^(" + "|".join(CALLS) + r")\(")
 
 
 @dataclass(frozen=True)
@@ -290,7 +283,7 @@ def parse_spec(spec: str) -> Spec:
     if m:
         kind = m.group(1)
         close = _closing(text, m.end() - 1)
-        inner, rest = text[m.end() : close], text[close + 1 :]
+        inner, rest = text[m.end() : close], text[close + 1 :].lstrip()  # `coalesce(a, b) |lower` too
         if rest and not rest.startswith("|"):
             raise TransformError(f"unexpected text after {kind}(...)")
         chain = rest[1:].split("|") if rest else []
@@ -319,7 +312,7 @@ def parse_spec(spec: str) -> Spec:
             raise TransformError(f"malformed source path {head.strip()!r}")
     names = tuple(c.strip() for c in chain)
     for name in names:
-        if name not in _VALUE_TRANSFORMS:
+        if name not in TRANSFORMS:
             raise TransformError(f"unknown transform {name!r}")
     return Spec(kind, args, names, arms)
 
