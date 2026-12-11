@@ -80,7 +80,7 @@ Or wire an existing flake to the library function:
       tools = pkgs: nix-apify.lib.mkConsumer {
         inherit pkgs;
         harness = ./harness.toml;
-        secretItems = { APIFY_TOKEN = "apify:token"; }; # a Keychain item NAME, never a value
+        secretItems = { APIFY_TOKEN = "apify:api.apify.com:token"; }; # a Keychain item NAME, never a value
         # filterPythonPackages = ps: [ ps.pyyaml ];     # what a [filter] entry module imports (default: none)
       };
     in {

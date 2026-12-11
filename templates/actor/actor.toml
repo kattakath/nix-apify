@@ -16,4 +16,4 @@ intent = "private"               # private | client | store (store: `actor publi
 # target_sites = []              # sites this Actor is built for; a Store listing needs none
 
 [secrets]
-apify_token_item = "apify:token" # the Keychain item NAME `actor push` reads via `secret exec`; never the token
+apify_token_item = "apify:api.apify.com:token" # the Keychain item NAME `actor push` reads via `secret exec`; never the token

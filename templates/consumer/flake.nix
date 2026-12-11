@@ -35,7 +35,7 @@
         nix-apify.lib.mkConsumer {
           inherit pkgs;
           harness = ./harness.toml;
-          # secretItems = { APIFY_TOKEN = "apify:token"; };  # Keychain item NAME apps.refresh reads via `secret exec`
+          # secretItems = { APIFY_TOKEN = "apify:api.apify.com:token"; };  # Keychain item NAME apps.refresh reads via `secret exec`
           # filterPythonPackages = ps: [ ps.pyyaml ];  # what a [filter] entry module imports (default: none)
         };
     in

@@ -38,7 +38,7 @@
           harness = ./harness.toml;
           actor = true; # checks.actor: gen-schemas --check + push-check; packages.test-python
           # testPythonPackages = ps: [ ps.httpx ];  # what tests/ import beside pytest (default: none)
-          # secretItems = { APIFY_TOKEN = "apify:token"; };  # Keychain item NAME apps.refresh reads via `secret exec`
+          # secretItems = { APIFY_TOKEN = "apify:api.apify.com:token"; };  # Keychain item NAME apps.refresh reads via `secret exec`
         };
     in
     {

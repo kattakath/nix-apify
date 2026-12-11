@@ -17,7 +17,7 @@
   # caller is that tree, so a consumer flake passes `harness = ./harness.toml;`.
   harness ? ./harness.toml,
   # The Keychain item NAME (never a value) each secret env var is read from by `apps.refresh`, e.g.
-  # { APIFY_TOKEN = "apify:token"; }. `<NAME>_ITEM` in the environment overrides one (as scrape-harness).
+  # { APIFY_TOKEN = "apify:api.apify.com:token"; }. `<NAME>_ITEM` in the environment overrides one (as scrape-harness).
   secretItems ? { },
   # Python packages a `[filter] entry` module imports, picked from the CLI's own package set:
   # `ps: [ ps.pyyaml ]`. They join the CLI's Python environment (no wrapper of the consumer's own).
