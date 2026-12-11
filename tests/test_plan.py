@@ -59,7 +59,7 @@ def test_over_cap_exit_3(profile, lock):
     with pytest.raises(HarnessError) as e:
         make_plan(profile, lock, {"limit": "100"}, KNOBS)
     assert e.value.code == EXIT_COST
-    assert "0.60005" in e.value.msg and "0.50" in e.value.msg
+    assert "0.60005" in e.value.msg and "0.50000" in e.value.msg
 
 
 def test_non_ppe_exit_4(profile, lock):
@@ -71,8 +71,49 @@ def test_non_ppe_exit_4(profile, lock):
 
 def test_input_validated_against_locked_schema(profile, lock):
     with pytest.raises(HarnessError) as e:
-        make_plan(profile, lock, {"limit": "5", "query": "123"}, KNOBS)  # JSON 123 -> int, schema: string
-    assert e.value.code == EXIT_USAGE and "searchQuery" in e.value.msg
+        make_plan(profile, lock, {"limit": "5", "urls": "5"}, KNOBS)  # array property, got int
+    assert e.value.code == EXIT_USAGE and "/startUrls" in e.value.msg and "type" in e.value.msg
+
+
+def test_string_property_keeps_raw_text(profile, lock):
+    plan = make_plan(profile, lock, {"limit": "5", "query": "123"}, KNOBS)
+    assert plan.input["searchQuery"] == "123"
+    assert make_plan(profile, lock, {"limit": "5", "query": "null"}, KNOBS).input["searchQuery"] == "null"
+
+
+def test_non_string_property_unparseable_exit_2_names_knob(profile, lock):
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lock, {"limit": "5", "urls": "not json"}, KNOBS)
+    assert e.value.code == EXIT_USAGE and "urls" in e.value.msg
+    assert make_plan(profile, lock, {"limit": "5", "urls": '["https://example.invalid"]'}, KNOBS)
+
+
+def test_validation_error_never_echoes_value(profile, lock):
+    secret = "sk-secret-" + "z" * 400
+    schema = json.loads(json.dumps(lock.input_schema))
+    schema["properties"]["searchQuery"]["maxLength"] = 10
+    lk = dataclasses.replace(lock, input_schema=schema)
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lk, {"limit": "5", "query": secret}, KNOBS)
+    assert e.value.code == EXIT_USAGE and "sk-secret" not in e.value.msg
+    assert "/searchQuery" in e.value.msg and "maxLength" in e.value.msg
+
+
+def test_projected_max_rounds_up(profile, lock):
+    lk = dataclasses.replace(lock, events={"widget-result": 0.009281}, start_fee_usd=0)
+    pr = dataclasses.replace(profile, per_item_events=["widget-result"])
+    assert projected_max(pr, lk, 1) == 0.00929
+    lk = dataclasses.replace(lock, events={"widget-result": 0.000001}, start_fee_usd=0)
+    assert projected_max(pr, lk, 1) == 0.00001
+
+
+def test_true_over_cap_by_a_hair_exit_3(profile, lock):
+    # true 0.500004 would round to 0.5 and slip under a 0.50 cap
+    lk = dataclasses.replace(lock, events={"widget-result": 0.1000008}, start_fee_usd=0)
+    pr = dataclasses.replace(profile, per_item_events=["widget-result"], cap_usd_per_run=0.5)
+    with pytest.raises(HarnessError) as e:
+        make_plan(pr, lk, {"limit": "5"}, KNOBS)
+    assert e.value.code == EXIT_COST
 
 
 def test_limit_must_be_positive_int(profile, lock):

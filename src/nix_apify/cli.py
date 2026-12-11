@@ -73,7 +73,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"plan_hash: {plan.plan_hash}")
     print(f"limit: {plan.limit}")
     print(f"projected: ${plan.projected_usd:.5f}")
-    print(f"cap: ${plan.cap_usd:.2f}")
+    print(f"cap: ${plan.cap_usd:.5f}")
     print(f"input: {len(plan.canonical)} chars, sha256 {digest}")
     print(f"plan file: {path}")
     return EXIT_OK

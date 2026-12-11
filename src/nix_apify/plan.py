@@ -32,11 +32,18 @@ class Plan:
     cap_usd: float
 
 
-def _parse_value(raw: str) -> Any:
+def _parse_knob(name: str, raw: str, declared: Any) -> Any:
+    """Coerce by the locked schema's declared type: string keeps the text, other types must be JSON."""
+    if declared == "string":
+        return raw
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
-        return raw
+        if declared is None:
+            return raw
+        raise HarnessError(
+            EXIT_USAGE, f"knob {name!r}: value is not valid JSON for type {declared}"
+        ) from None
 
 
 def _canonical(inp: dict[str, Any]) -> str:
@@ -73,10 +80,9 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
             raise HarnessError(EXIT_USAGE, f"unknown knob {name!r}; declared: {', '.join(declared_knobs)}")
         if name not in profile.aliases:
             raise HarnessError(EXIT_USAGE, f"knob {name!r} is not aliased by profile {profile.slug}")
-        parsed[name] = _parse_value(raw)
+        declared = lock.input_schema.get("properties", {}).get(profile.aliases[name], {}).get("type")
+        parsed[name] = _parse_knob(name, raw, declared)
 
-    if "limit" not in profile.aliases:
-        raise HarnessError(EXIT_USAGE, f"{profile.slug}: profile has no limit alias")
     limit_field = profile.aliases["limit"]
 
     inp = dict(profile.input_defaults)
@@ -91,14 +97,14 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
     )
     if errors:
         e = errors[0]
-        where = ".".join(str(p) for p in e.absolute_path) or "<root>"
-        raise HarnessError(EXIT_USAGE, f"{profile.slug}: input {where}: {e.message[:200]}")
+        where = "/" + "/".join(str(p) for p in e.absolute_path)
+        raise HarnessError(EXIT_USAGE, f"{profile.slug}: input invalid at {where}: {e.validator}")
 
     projected = projected_max(profile, lock, limit)
     if projected > profile.cap_usd_per_run:
         raise HarnessError(
             EXIT_COST,
-            f"{profile.slug}: projected ${projected:.5f} exceeds cap ${profile.cap_usd_per_run:.2f} per run",
+            f"{profile.slug}: projected ${projected:.5f} exceeds cap ${profile.cap_usd_per_run:.5f} per run",
         )
     canonical = _canonical(inp)
     digest = hashlib.sha256((profile.slug + lock.build_number + canonical).encode("utf-8")).hexdigest()
@@ -119,6 +125,8 @@ def write_plan(state_root: Path, plan: Plan) -> Path:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(asdict(plan), f, sort_keys=True, indent=2)
             f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
