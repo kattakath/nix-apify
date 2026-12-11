@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kattakath/nix-apify/schemas/actor-manifest.v1.json",
+  "title": "actor-manifest.v1",
+  "description": "An Actor repo's actor.toml: which record contract it produces and how it is pushed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract"],
+  "properties": {
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "description": "The Actor's name on Apify.", "type": "string", "pattern": "^[a-z0-9-]{3,63}$" }
+      }
+    },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "description": "The record contract: records/<name>.json.", "type": "string", "minLength": 1 }
+      }
+    },
+    "pricing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "publish": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "intent": { "enum": ["private", "client", "store"] } }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apify_token_item": { "description": "The Keychain item NAME holding the Apify token; never the token.", "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

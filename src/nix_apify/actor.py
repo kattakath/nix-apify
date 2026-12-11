@@ -10,38 +10,76 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
+import subprocess
+import sys
 import tempfile
 import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import jsonschema
+
+from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
 
 DATASET_SCHEMA = Path(".actor") / "dataset_schema.json"
+_ACTOR_NAME = re.compile(r"[a-z0-9-]{3,63}")
 _DROPPED = ("$schema", "$id")  # identify the contract document, not the fields it describes
 
 
-def _contract_name(root: Path) -> str:
-    """`[contract] name` of <root>/actor.toml. Task 3's schema-validated manifest loader replaces this."""
-    path = root / "actor.toml"
+@dataclass(frozen=True)
+class Manifest:
+    """actor.toml (actor-manifest.v1). Only `contract_name` is required; the rest is None when absent."""
+
+    contract_name: str
+    actor_name: str | None = None
+    pricing_enabled: bool | None = None
+    publish_intent: str | None = None
+    apify_token_item: str | None = None
+
+
+def _bad_name(name: str, *, path_part: bool) -> bool:
+    """A control character, or (for a file name) a separator or a leading dot, which could leave `records/`."""
+    if any(ord(c) < 32 or ord(c) == 127 for c in name):
+        return True
+    return path_part and ("/" in name or "\\" in name or name.startswith("."))
+
+
+def load_manifest(root: Path) -> Manifest:
+    """<root>/actor.toml validated against schemas/actor-manifest.v1.json; any fault is exit 2."""
     try:
-        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+        raw = tomllib.loads((root / "actor.toml").read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise HarnessError(EXIT_USAGE, "actor.toml not found in the Actor root") from None
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         raise HarnessError(EXIT_USAGE, "actor.toml is unreadable or not valid TOML") from None
-    contract = manifest.get("contract")
-    name = contract.get("name") if isinstance(contract, dict) else None
-    if (
-        not isinstance(name, str)
-        or not name
-        or "/" in name
-        or "\\" in name
-        or name.startswith(".")
-        or any(ord(c) < 32 or ord(c) == 127 for c in name)
-    ):
-        raise HarnessError(EXIT_USAGE, "actor.toml: [contract] name is required (a record contract name)")
-    return name
+    schema = json.loads(schema_path("actor-manifest.v1.json").read_text(encoding="utf-8"))
+    errors = sorted(
+        jsonschema.Draft202012Validator(schema).iter_errors(raw), key=lambda e: list(e.absolute_path)
+    )
+    if errors:
+        found = "; ".join(
+            f"{'.'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}" for e in errors[:3]
+        )
+        raise HarnessError(EXIT_USAGE, f"actor.toml: {found}")
+    contract, actor_sec = raw["contract"]["name"], raw.get("actor", {})
+    item = raw.get("secrets", {}).get("apify_token_item")
+    if _bad_name(contract, path_part=True):
+        raise HarnessError(EXIT_USAGE, "actor.toml: [contract] name must be a plain record contract name")
+    if item is not None and _bad_name(item, path_part=False):
+        raise HarnessError(EXIT_USAGE, "actor.toml: [secrets] apify_token_item has a control character")
+    if "name" in actor_sec and not _ACTOR_NAME.fullmatch(actor_sec["name"]):
+        raise HarnessError(EXIT_USAGE, "actor.toml: [actor] name must match ^[a-z0-9-]{3,63}$")
+    return Manifest(
+        contract_name=contract,
+        actor_name=actor_sec.get("name"),
+        pricing_enabled=raw.get("pricing", {}).get("enabled"),
+        publish_intent=raw.get("publish", {}).get("intent"),
+        apify_token_item=item,
+    )
 
 
 def _load_contract(root: Path, name: str) -> dict[str, Any]:
@@ -113,7 +151,7 @@ def _write_atomic(target: Path, data: bytes, rel: Path) -> None:
 def gen_schemas(root: Path, check: bool) -> list[Path]:
     """Write the generated schema files under `root`; returns the paths (relative to `root`) that were
     written, or with `check=True` the ones that differ (missing counts) and nothing is written."""
-    want = render_dataset_schema(_load_contract(root, _contract_name(root))).encode("utf-8")
+    want = render_dataset_schema(_load_contract(root, load_manifest(root).contract_name)).encode("utf-8")
     target = root / DATASET_SCHEMA
     current = target.read_bytes() if target.is_file() else None
     if current == want:
@@ -121,3 +159,181 @@ def gen_schemas(root: Path, check: bool) -> list[Path]:
     if not check:
         _write_atomic(target, want, DATASET_SCHEMA)
     return [DATASET_SCHEMA]
+
+
+# ---- push-check / push ------------------------------------------------------------------------------
+
+VOCAB_ENV = "NIX_APIFY_ADULT_VOCAB"  # the flake wrapper exports scrape-harness lib.adultVocab here
+_TOKEN = re.compile(r"apify_api_[A-Za-z0-9]{20,}")
+_ACTOR_VERSION = re.compile(r"\d+\.\d+")
+# Apify's dataset `fields` is JSON Schema draft-07: these 2019-09 / 2020-12 keywords are not understood.
+_NOT_DRAFT07 = frozenset(
+    {
+        "prefixItems", "$dynamicRef", "$dynamicAnchor", "dependentRequired", "dependentSchemas",
+        "unevaluatedProperties", "unevaluatedItems", "$defs",
+    }
+)  # fmt: skip
+_NAME_MAPS = frozenset({"properties", "patternProperties", "definitions", "dependencies"})  # keys are names
+_RunFn = Callable[..., Any]  # subprocess.run-shaped: (argv, cwd=..., check=...) -> .returncode
+
+
+def _pointer(parts: list[str]) -> str:
+    return "".join("/" + p.replace("~", "~0").replace("/", "~1") for p in parts)
+
+
+def _non_draft07(node: Any, parts: list[str], names: bool, out: list[str]) -> None:
+    """Keywords outside draft-07 anywhere in a schema; the keys of a name map (field names) are not keywords."""
+    if isinstance(node, dict):
+        for key, child in node.items():
+            if not names and key in _NOT_DRAFT07:
+                out.append(
+                    f"`{key}` is not JSON Schema draft-07 (Apify dataset fields): {_pointer([*parts, key])}"
+                )
+            _non_draft07(child, [*parts, key], not names and key in _NAME_MAPS, out)
+    elif isinstance(node, list):
+        for i, child in enumerate(node):
+            _non_draft07(child, [*parts, str(i)], False, out)
+
+
+def _read_json_object(root: Path, rel: str) -> tuple[dict[str, Any] | None, str | None]:
+    try:
+        doc = json.loads((root / rel).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, f"{rel}: not found"
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, f"{rel}: unreadable or not valid JSON"
+    if not isinstance(doc, dict):
+        return None, f"{rel}: must be a JSON object"
+    return doc, None
+
+
+def _is_int(value: Any, want: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value == want
+
+
+def _actor_json_problems(root: Path) -> list[str]:
+    rel = ".actor/actor.json"
+    doc, err = _read_json_object(root, rel)
+    if doc is None:
+        return [err or rel]
+    out = []
+    if not _is_int(doc.get("actorSpecification"), 1):
+        out.append(f"{rel}: actorSpecification must be 1")
+    if not isinstance(doc.get("name"), str) or not _ACTOR_NAME.fullmatch(doc["name"]):
+        out.append(f"{rel}: name must match ^[a-z0-9-]{{3,63}}$")
+    if not isinstance(doc.get("version"), str) or not _ACTOR_VERSION.fullmatch(doc["version"]):
+        out.append(rf"{rel}: version must match ^\d+\.\d+$")
+    return out
+
+
+def _input_schema_problems(root: Path) -> list[str]:
+    rel = ".actor/input_schema.json"
+    doc, err = _read_json_object(root, rel)
+    if doc is None:
+        return [err or rel]
+    out = []
+    if not isinstance(doc.get("title"), str) or not doc["title"]:
+        out.append(f"{rel}: title is required")
+    if doc.get("type") != "object":
+        out.append(f"{rel}: type must be object")
+    if not _is_int(doc.get("schemaVersion"), 1):
+        out.append(f"{rel}: schemaVersion must be 1")
+    if not isinstance(doc.get("properties"), dict):
+        out.append(f"{rel}: properties must be an object")
+    return out
+
+
+def _git_files(root: Path, *args: str) -> list[str] | None:
+    """`git ls-files -z` in root (tracked by default); None when root is not a git work tree."""
+    try:
+        done = subprocess.run(["git", "ls-files", "-z", *args], cwd=root, capture_output=True, check=False)
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    return [f for f in done.stdout.decode("utf-8", "surrogateescape").split("\0") if f]
+
+
+def _scan(root: Path, files: list[str], vocab: re.Pattern[str] | None) -> list[str]:
+    """`file:line: <kind>` for each hit; the matched text is never kept or printed. Binary files are skipped."""
+    out = []
+    for rel in files:
+        try:
+            data = (root / rel).read_bytes()
+            text = data.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # tracked but deleted from the work tree, or not text
+        if "\0" in text[:8192]:
+            continue  # binary
+        for n, line in enumerate(text.splitlines(), 1):
+            if vocab is not None and vocab.search(line):
+                out.append(f"{rel}:{n}: adult vocabulary")
+            if _TOKEN.search(line):
+                out.append(f"{rel}:{n}: token-shaped string")
+    return out
+
+
+def push_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
+    """Every reason this Actor must not be pushed (empty = pass). Offline; never prints a matched text."""
+    problems: list[str] = []
+    try:
+        manifest = load_manifest(root)
+        if gen_schemas(root, check=True):
+            problems.append(
+                f"schema drift: {DATASET_SCHEMA.as_posix()} differs from the contract (actor gen-schemas)"
+            )
+        _non_draft07(_load_contract(root, manifest.contract_name), [], False, problems)
+    except HarnessError as e:
+        problems.append(e.msg)
+    problems += _actor_json_problems(root) + _input_schema_problems(root)
+
+    pattern = os.environ.get(VOCAB_ENV, "")
+    vocab = None
+    if not pattern:
+        problems.append("adult-vocabulary denylist unavailable (run through the flake wrapper)")
+    else:
+        try:
+            vocab = re.compile(pattern, re.IGNORECASE)
+        except re.error:
+            problems.append(f"adult-vocabulary denylist ({VOCAB_ENV}) is not a valid pattern")
+    tracked = _git_files(root)
+    if tracked is None:
+        problems.append("not a git work tree")
+    else:
+        problems += _scan(root, tracked, vocab)
+        # `apify push` uploads every file git does not ignore, so an untracked one would go out unscanned
+        for rel in _git_files(root, "--others", "--exclude-standard") or []:
+            problems.append(f"{rel}: untracked and not ignored, so not scanned (git add it or ignore it)")
+
+    if not (root / "tests").is_dir():
+        problems.append("no tests")
+    else:
+        try:
+            code = run(["python", "-m", "pytest", "-q"], cwd=root, check=False).returncode
+        except OSError:
+            problems.append("tests could not run (`python` not found on PATH)")
+        else:
+            if code != 0:
+                problems.append(f"tests failed (pytest exit {code})")
+    return problems
+
+
+def push(root: Path, run: _RunFn = subprocess.run, *, tests_run: _RunFn = subprocess.run) -> int:
+    """push-check, then `secret exec APIFY_TOKEN=<item> -- apify push`. Any problem prints and returns 2 with
+    `apify` never started. `secret` reads the token from the Keychain by item NAME; it never reaches this
+    process."""
+    problems = push_check(root, run=tests_run)
+    item = None if problems else load_manifest(root).apify_token_item
+    if not problems and not item:
+        problems.append("actor.toml: [secrets] apify_token_item is required to push")
+    if problems:
+        for line in problems:
+            print(line, file=sys.stderr)
+        return EXIT_USAGE
+    # `secret exec` refuses a bare service with no env binding, so the item name is bound to APIFY_TOKEN
+    argv = ["secret", "exec", f"APIFY_TOKEN={item}", "--", "apify", "push"]
+    try:
+        return run(argv, cwd=root, check=False).returncode
+    except OSError:
+        print("`secret` could not be started (not on PATH)", file=sys.stderr)
+        return EXIT_USAGE

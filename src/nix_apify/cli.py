@@ -148,6 +148,19 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     )
     ag.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
     ag.add_argument("--check", action="store_true", help="exit 1 listing files that differ; write nothing")
+    pc = acs.add_parser(
+        "push-check",
+        help="offline gate before any push: schema drift, actor.json and input schema, denylist and "
+        "token-shaped strings (file:line only), draft-07 fields, tests green; exit 2 lists the problems",
+    )
+    pc.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
+    pc.add_argument("--json", action="store_true", help="print {ok, problems} as JSON on stdout")
+    pp = acs.add_parser(
+        "push",
+        help="push-check, then `secret exec APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; "
+        "a failed check exits 2 and never starts apify",
+    )
+    pp.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
     cm = sub.add_parser(
         "claude-md", help="write AGENTS.md from CLAUDE.md and the profile list (offline, one source)"
     )
@@ -562,6 +575,16 @@ def cmd_cli(args: argparse.Namespace) -> int:
 
 
 def cmd_actor(args: argparse.Namespace) -> int:
+    if args.actor_command == "push":
+        return actor.push(args.root)
+    if args.actor_command == "push-check":
+        problems = actor.push_check(args.root)
+        if args.json:
+            print(json.dumps({"ok": not problems, "problems": problems}))
+        else:
+            for line in problems:
+                print(line, file=sys.stderr)
+        return EXIT_USAGE if problems else EXIT_OK
     drifted = actor.gen_schemas(args.root, args.check)
     for path in drifted:
         print(

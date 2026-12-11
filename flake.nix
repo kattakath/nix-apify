@@ -68,7 +68,24 @@
           build-system = [ (pythonPackages pkgs).hatchling ];
           dependencies = [ (pythonPackages pkgs).jsonschema ];
           # pytest runs inside the build: the package cannot exist with a red test.
-          nativeCheckInputs = [ (pythonPackages pkgs).pytestCheckHook ];
+          nativeCheckInputs = [
+            (pythonPackages pkgs).pytestCheckHook
+            pkgs.git # the push-check tests make a throwaway git work tree
+          ];
+          # `actor push-check` reads the adult-vocabulary denylist from NIX_APIFY_ADULT_VOCAB and shells out to
+          # git; `actor push` runs `apify` (and `secret`, from the host PATH). One source for the denylist:
+          # scrape-harness `lib.adultVocab`, the same value its names gate greps with.
+          preFixup = ''
+            makeWrapperArgs+=(
+              --set NIX_APIFY_ADULT_VOCAB ${lib.escapeShellArg inputs.scrape-harness.lib.adultVocab}
+              --prefix PATH : ${
+                lib.makeBinPath [
+                  pkgs.git
+                  pkgs.apify-cli
+                ]
+              }
+            )
+          '';
           # later tasks run a 127.0.0.1 stub HTTP server in pytest; darwin's build sandbox blocks it otherwise
           __darwinAllowLocalNetworking = true;
           meta.mainProgram = "nix-apify";
@@ -153,6 +170,7 @@
               pkgs.ruff
               pkgs.gitleaks
               pkgs.git
+              pkgs.apify-cli
             ];
             requiredBins = [
               "python3"
@@ -160,6 +178,7 @@
               "ruff"
               "gitleaks"
               "git"
+              "apify"
             ];
             shellHook = ''
               export PRJ_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

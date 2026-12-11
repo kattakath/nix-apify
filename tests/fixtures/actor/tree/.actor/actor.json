@@ -1,0 +1,8 @@
+{
+  "actorSpecification": 1,
+  "name": "widget-extractor",
+  "title": "Widget extractor",
+  "version": "0.1",
+  "input": "./input_schema.json",
+  "storages": { "dataset": "./dataset_schema.json" }
+}

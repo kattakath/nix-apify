@@ -111,6 +111,8 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify spend [--month YYYY-MM]` | offline | dollars per profile for a month |
 | `nix-apify cli spec [--format md]` | offline | this command tree; `md` renders `docs/cli.md` |
 | `nix-apify actor gen-schemas [--root PATH] [--check]` | offline | write an Actor's `.actor/dataset_schema.json` from its record contract (`actor.toml [contract] name`); `--check` exits 1 listing drifted files and writes nothing |
+| `nix-apify actor push-check [--root PATH] [--json]` | offline | the gate before any push: schema drift, `.actor/actor.json` and input schema shape, draft-07-only dataset fields, adult-vocabulary and token-shaped strings in tracked files (`file:line` only, never the text), tests green; exit 2 lists the problems |
+| `nix-apify actor push [--root PATH]` | offline gate, then pushes to your Apify account | `push-check`, then `secret exec APIFY_TOKEN=<item> -- apify push` (item NAME from `actor.toml [secrets] apify_token_item`); a failed check exits 2 and never starts `apify` |
 | `nix-apify claude-md [--check]` | offline | write a consumer's `AGENTS.md` from its `CLAUDE.md` + profiles |
 
 In a consumer, the CLI carries the consumer's name (`harness.toml [consumer].cli`). Every command,

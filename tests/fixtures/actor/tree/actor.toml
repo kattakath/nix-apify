@@ -1,0 +1,14 @@
+[actor]
+name = "widget-extractor"
+
+[contract]
+name = "widget.v1"
+
+[pricing]
+enabled = false
+
+[publish]
+intent = "private"
+
+[secrets]
+apify_token_item = "apify:token"

@@ -1,0 +1,9 @@
+{
+  "title": "Widget extractor input",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "url": { "title": "Page URL", "type": "string", "description": "An https URL on example.invalid.", "editor": "textfield" }
+  },
+  "required": ["url"]
+}

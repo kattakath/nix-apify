@@ -1,0 +1,1 @@
+The Actor's own tests live here; the checker only needs the directory (pytest is injected in unit tests).
