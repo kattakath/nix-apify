@@ -1,0 +1,9 @@
+{"data": {
+  "id": "wdgBuild00000001", "actId": "example-owner~widget-finder", "status": "SUCCEEDED", "buildNumber": "1.2.3",
+  "inputSchema": "{\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}}}",
+  "actorDefinition": {
+    "actorSpecification": 1, "name": "widget-finder", "version": "1.2", "buildTag": "latest",
+    "input": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]},
+    "storages": {"dataset": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}, "required": ["id"]}}
+  }
+}}

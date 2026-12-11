@@ -1,0 +1,9 @@
+{"data": {
+  "id": "wdgRun000000001", "actId": "wdgAct0000000001", "status": "SUCCEEDED",
+  "startedAt": "2026-01-01T00:00:00.000Z", "finishedAt": "2026-01-01T00:01:00.000Z",
+  "buildId": "wdgBuild00000001", "buildNumber": "1.2.3",
+  "defaultDatasetId": "wdgDataset00001", "defaultKeyValueStoreId": "wdgStore0000001",
+  "chargedEventCounts": {"widget-found": 6},
+  "usageTotalUsd": 0.006,
+  "options": {"build": "1.2.3", "timeoutSecs": 300, "memoryMbytes": 1024, "maxTotalChargeUsd": 0.5, "isMaxTotalChargeUsdSetByUser": true}
+}}

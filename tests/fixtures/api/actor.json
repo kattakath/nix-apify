@@ -1,0 +1,14 @@
+{"data": {
+  "id": "wdgAct0000000001", "name": "widget-finder", "username": "example-owner",
+  "defaultRunOptions": {"build": "latest", "timeoutSecs": 3600, "memoryMbytes": 1024, "restartOnError": false},
+  "taggedBuilds": {"latest": {"buildId": "wdgBuild00000001", "buildNumber": "1.2.3", "finishedAt": "2026-01-01T00:00:00.000Z"}},
+  "pricingInfos": [{
+    "pricingModel": "PAY_PER_EVENT",
+    "startedAt": "2026-01-01T00:00:00.000Z",
+    "minimalMaxTotalChargeUsd": 0.5,
+    "pricingPerEvent": {"actorChargeEvents": {
+      "widget-found": {"eventTitle": "Widget found", "eventDescription": "Charged per widget", "eventPriceUsd": 0.001},
+      "apify-actor-start": {"eventTitle": "Actor start", "eventDescription": "Charged per GB at start", "eventPriceUsd": 0.00005}
+    }}
+  }]
+}}
