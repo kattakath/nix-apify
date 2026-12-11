@@ -107,7 +107,15 @@ def _load_contract(root: Path, name: str) -> dict[str, Any]:
 def _column_format(prop: Any) -> str:
     """The Apify display format of one top-level property, from its JSON Schema type (nested values stay
     one `object` / `array` cell; only top-level properties become columns)."""
-    kind = prop.get("type") if isinstance(prop, dict) else None
+    if not isinstance(prop, dict):
+        return "text"
+    kind = prop.get("type")
+    if isinstance(kind, list):  # a union such as ["string", "null"]: the first non-null member decides
+        kind = next((k for k in kind if k != "null" and isinstance(k, str)), None)
+    elif kind is None:  # anyOf / oneOf of typed members: the first non-null member decides
+        for member in [*(prop.get("anyOf") or []), *(prop.get("oneOf") or [])]:
+            if isinstance(member, dict) and member.get("type") != "null":
+                return _column_format(member)
     if kind == "string":
         return {"uri": "link", "date-time": "date"}.get(prop.get("format"), "text")
     return {

@@ -100,3 +100,18 @@ def test_write_error_is_clean_exit_1_and_atomic(root):
 def test_write_leaves_no_temp_file(root):
     actor.gen_schemas(root, check=False)
     assert [p.name for p in (root / ".actor").iterdir()] == ["dataset_schema.json"]
+
+
+@pytest.mark.parametrize(
+    ("prop", "expected"),
+    [
+        ({"type": ["string", "null"]}, "text"),
+        ({"type": ["integer", "null"]}, "number"),
+        ({"type": ["string", "null"], "format": "uri"}, "link"),
+        ({"type": ["null"]}, "text"),
+        ({"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]}, "date"),
+        ({"oneOf": [{"type": "null"}, {"type": "boolean"}]}, "boolean"),
+    ],
+)
+def test_column_format_accepts_union_types(prop, expected):
+    assert actor._column_format(prop) == expected
