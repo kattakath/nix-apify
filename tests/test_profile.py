@@ -99,3 +99,12 @@ def test_profile_event_missing_from_lock(tmp_path):
         validate_against_lock(p, load_lock(LOCK))
     assert e.value.code == 2
     assert "widget-bogus" in e.value.msg
+
+
+def test_profile_empty_events_refused(tmp_path):
+    p = _profile_with(
+        tmp_path, 'events = { result = "widget-result", detail = "widget-detail" }', "events = {}"
+    )
+    with pytest.raises(HarnessError) as e:
+        load_profile(p)
+    assert e.value.code == 2

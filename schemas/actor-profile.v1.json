@@ -19,6 +19,7 @@
         "events": {
           "description": "label -> Apify event name; each value must be a key of the lock's events.",
           "type": "object",
+          "minProperties": 1,
           "additionalProperties": { "type": "string", "minLength": 1 }
         }
       }
