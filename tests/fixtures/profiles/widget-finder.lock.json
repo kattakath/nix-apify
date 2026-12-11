@@ -1,0 +1,23 @@
+{
+  "actor_id": "AbCdEfGh12345678",
+  "actor": "example/widget-finder",
+  "build_number": "1.2.3",
+  "build_id": "bLd0123456789abcd",
+  "pricing_model": "PAY_PER_EVENT",
+  "events": { "widget-result": 0.002, "widget-detail": 0.004 },
+  "start_fee_usd": 0.00005,
+  "input_schema_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "output_schema_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "input_schema": {
+    "title": "Widget finder input",
+    "type": "object",
+    "properties": {
+      "searchQuery": { "type": "string" },
+      "maxItems": { "type": "integer", "minimum": 1 },
+      "startUrls": { "type": "array", "items": { "type": "string" } },
+      "withDetails": { "type": "boolean" }
+    }
+  },
+  "output_fields": ["id", "weightGrams", "madeDate", "isInStock", "internalBlobUrl"],
+  "locked_at": "2026-12-11T09:30:00Z"
+}

@@ -1,0 +1,118 @@
+"""Actor profile (TOML) and lock (JSON) loaders, validated against schemas/*.v1.json."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+
+from nix_apify.config import schema_path
+from nix_apify.errors import EXIT_DRIFT, EXIT_USAGE, HarnessError
+
+
+@dataclass(frozen=True)
+class Profile:
+    slug: str
+    actor: str
+    build: str
+    record: str
+    cap_usd_per_run: float
+    per_item_events: list[str]  # Apify event names (values of [cost] events)
+    input_defaults: dict[str, Any] = field(default_factory=dict)
+    aliases: dict[str, str] = field(default_factory=dict)
+    map: dict[str, str] = field(default_factory=dict)
+    drop: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Lock:
+    actor_id: str
+    actor: str
+    build_number: str
+    build_id: str
+    pricing_model: str
+    events: dict[str, float]
+    start_fee_usd: float
+    input_schema_sha256: str
+    output_schema_sha256: str
+    input_schema: dict[str, Any]
+    output_fields: list[str]
+    locked_at: str
+
+
+def _validate(raw: Any, schema_name: str, label: str) -> None:
+    schema = json.loads(schema_path(schema_name).read_text(encoding="utf-8"))
+    errors = sorted(
+        jsonschema.Draft202012Validator(schema).iter_errors(raw),
+        key=lambda e: list(e.absolute_path),
+    )
+    if errors:
+        e = errors[0]
+        where = ".".join(str(p) for p in e.absolute_path) or "<root>"
+        raise HarnessError(EXIT_USAGE, f"{label}: {where}: {e.message}")
+
+
+def _read(path: Path, parse, kind: str):
+    try:
+        return parse(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise HarnessError(EXIT_USAGE, f"{kind} file not found: {path.name}") from None
+    except (OSError, UnicodeDecodeError) as e:
+        raise HarnessError(EXIT_USAGE, f"cannot read {path.name}: {type(e).__name__}") from None
+    except (tomllib.TOMLDecodeError, json.JSONDecodeError) as e:
+        raise HarnessError(EXIT_USAGE, f"{path.name} is not valid {kind}: {e}") from None
+
+
+def load_profile(path: Path) -> Profile:
+    path = Path(path)
+    raw = _read(path, tomllib.loads, "TOML")
+    _validate(raw, "actor-profile.v1.json", path.name)
+    if raw["build"].strip().lower() == "latest":
+        raise HarnessError(EXIT_USAGE, f'{path.name}: build must be pinned, never "latest"')
+    mapping = dict(raw["map"])
+    drop = list(mapping.pop("drop", {}).get("fields", []))
+    inp = raw["input"]
+    return Profile(
+        slug=path.name.removesuffix(".toml"),
+        actor=raw["actor"],
+        build=raw["build"],
+        record=raw["record"],
+        cap_usd_per_run=float(raw["cost"]["cap_usd_per_run"]),
+        per_item_events=list(raw["cost"]["events"].values()),
+        input_defaults=dict(inp.get("defaults", {})),
+        aliases=dict(inp["aliases"]),
+        map=mapping,
+        drop=drop,
+    )
+
+
+def load_lock(path: Path) -> Lock:
+    path = Path(path)
+    raw = _read(path, json.loads, "JSON")
+    _validate(raw, "actor-lock.v1.json", path.name)
+    return Lock(
+        **{
+            **raw,
+            "events": {k: float(v) for k, v in raw["events"].items()},
+            "start_fee_usd": float(raw["start_fee_usd"]),
+        }
+    )
+
+
+def validate_against_lock(profile: Profile, lock: Lock) -> None:
+    """Profile and lock must describe the same pinned build and the profile's events must be priced."""
+    if profile.actor != lock.actor:
+        raise HarnessError(
+            EXIT_USAGE, f"{profile.slug}: lock is for {lock.actor}, profile for {profile.actor}"
+        )
+    if profile.build != lock.build_number:
+        raise HarnessError(
+            EXIT_DRIFT, f"{profile.slug}: profile build {profile.build} != locked build {lock.build_number}"
+        )
+    for event in profile.per_item_events:
+        if event not in lock.events:
+            raise HarnessError(EXIT_USAGE, f"{profile.slug}: event {event!r} is not priced in the lock")

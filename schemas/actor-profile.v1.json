@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kattakath/nix-apify/schemas/actor-profile.v1.json",
+  "title": "actor-profile.v1",
+  "description": "An Actor profile TOML, parsed: pinned build, hard $ cap, input aliases and the record field map.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["actor", "build", "record", "cost", "input", "map"],
+  "properties": {
+    "actor": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
+    "build": { "type": "string", "minLength": 1 },
+    "record": { "type": "string", "minLength": 1 },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cap_usd_per_run", "events"],
+      "properties": {
+        "cap_usd_per_run": { "type": "number", "exclusiveMinimum": 0 },
+        "events": {
+          "description": "label -> Apify event name; each value must be a key of the lock's events.",
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aliases"],
+      "properties": {
+        "defaults": { "type": "object" },
+        "aliases": {
+          "type": "object",
+          "required": ["limit"],
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "map": {
+      "type": "object",
+      "properties": {
+        "drop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fields"],
+          "properties": { "fields": { "type": "array", "items": { "type": "string" } } }
+        }
+      },
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  }
+}

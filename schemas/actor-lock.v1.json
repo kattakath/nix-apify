@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kattakath/nix-apify/schemas/actor-lock.v1.json",
+  "title": "actor-lock.v1",
+  "description": "A pinned Actor build with its pricing, schemas and output fields, written by `profile add`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "actor_id", "actor", "build_number", "build_id", "pricing_model", "events", "start_fee_usd",
+    "input_schema_sha256", "output_schema_sha256", "input_schema", "output_fields", "locked_at"
+  ],
+  "properties": {
+    "actor_id": { "type": "string", "minLength": 1 },
+    "actor": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
+    "build_number": { "type": "string", "minLength": 1 },
+    "build_id": { "type": "string", "minLength": 1 },
+    "pricing_model": { "type": "string", "minLength": 1 },
+    "events": {
+      "description": "Apify event name (key of pricingPerEvent.actorChargeEvents) -> USD per event.",
+      "type": "object",
+      "additionalProperties": { "type": "number", "minimum": 0 }
+    },
+    "start_fee_usd": { "type": "number", "minimum": 0 },
+    "input_schema_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "output_schema_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "input_schema": { "type": "object" },
+    "output_fields": { "type": "array", "items": { "type": "string" } },
+    "locked_at": {
+      "description": "ISO-8601 timestamp with offset.",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+    }
+  }
+}

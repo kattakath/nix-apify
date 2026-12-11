@@ -1,0 +1,24 @@
+actor  = "example/widget-finder"
+build  = "1.2.3"
+record = "widget.v1"
+
+[cost]
+cap_usd_per_run = 0.50
+events = { result = "widget-result", detail = "widget-detail" }
+
+[input.defaults]
+withDetails = true
+
+[input.aliases]
+query = "searchQuery"
+limit = "maxItems"
+urls  = "startUrls"
+
+[map]
+id         = "id"
+weight_g   = "weightGrams|int"
+made_at    = "madeDate|iso8601"
+in_stock   = "isInStock|bool"
+
+[map.drop]
+fields = ["internalBlobUrl"]

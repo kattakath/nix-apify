@@ -1,0 +1,101 @@
+import dataclasses
+import json
+from pathlib import Path
+
+import pytest
+
+from nix_apify.errors import EXIT_DRIFT, EXIT_USAGE, HarnessError
+from nix_apify.profile import load_lock, load_profile, validate_against_lock
+
+FIX = Path(__file__).parent / "fixtures" / "profiles"
+PROFILE = FIX / "widget-finder.toml"
+LOCK = FIX / "widget-finder.lock.json"
+
+
+def _profile_with(tmp_path, old, new):
+    p = tmp_path / "p.toml"
+    text = PROFILE.read_text()
+    assert old in text
+    p.write_text(text.replace(old, new))
+    return p
+
+
+def test_load_profile_valid():
+    p = load_profile(PROFILE)
+    assert p.slug == "widget-finder"
+    assert (p.actor, p.build, p.record) == ("example/widget-finder", "1.2.3", "widget.v1")
+    assert p.cap_usd_per_run == 0.5
+    assert p.per_item_events == ["widget-result", "widget-detail"]
+    assert p.input_defaults == {"withDetails": True}
+    assert p.aliases == {"query": "searchQuery", "limit": "maxItems", "urls": "startUrls"}
+    assert p.map["weight_g"] == "weightGrams|int"
+    assert "drop" not in p.map
+    assert p.drop == ["internalBlobUrl"]
+
+
+@pytest.mark.parametrize("value", ["latest", "LATEST", "Latest"])
+def test_profile_build_latest_refused(tmp_path, value):
+    with pytest.raises(HarnessError) as e:
+        load_profile(_profile_with(tmp_path, 'build  = "1.2.3"', f'build  = "{value}"'))
+    assert e.value.code == EXIT_USAGE == 2
+
+
+def test_profile_requires_limit_alias(tmp_path):
+    with pytest.raises(HarnessError) as e:
+        load_profile(_profile_with(tmp_path, 'limit = "maxItems"\n', ""))
+    assert e.value.code == 2
+    assert "limit" in e.value.msg
+
+
+def test_profile_rejects_unknown_key(tmp_path):
+    p = tmp_path / "p.toml"
+    p.write_text(PROFILE.read_text() + "\nsurprise = 1\n")
+    with pytest.raises(HarnessError) as e:
+        load_profile(p)
+    assert e.value.code == 2
+
+
+def test_lock_round_trip():
+    lock = load_lock(LOCK)
+    raw = json.loads(LOCK.read_text())
+    assert dataclasses.asdict(lock) == raw
+    assert lock.events == {"widget-result": 0.002, "widget-detail": 0.004}
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d.pop("start_fee_usd"),
+        lambda d: d.update(input_schema_sha256="abc"),
+        lambda d: d.update(locked_at="yesterday"),
+        lambda d: d["events"].update(x=-1),
+        lambda d: d.update(extra=1),
+    ],
+)
+def test_lock_schema_rejects(tmp_path, mutate):
+    d = json.loads(LOCK.read_text())
+    mutate(d)
+    p = tmp_path / "l.lock.json"
+    p.write_text(json.dumps(d))
+    with pytest.raises(HarnessError) as e:
+        load_lock(p)
+    assert e.value.code == 2
+
+
+def test_profile_build_matches_lock():
+    validate_against_lock(load_profile(PROFILE), load_lock(LOCK))
+
+
+def test_profile_build_must_match_lock(tmp_path):
+    p = load_profile(_profile_with(tmp_path, 'build  = "1.2.3"', 'build  = "1.2.4"'))
+    with pytest.raises(HarnessError) as e:
+        validate_against_lock(p, load_lock(LOCK))
+    assert e.value.code == EXIT_DRIFT == 5
+
+
+def test_profile_event_missing_from_lock(tmp_path):
+    p = load_profile(_profile_with(tmp_path, '"widget-detail"', '"widget-bogus"'))
+    with pytest.raises(HarnessError) as e:
+        validate_against_lock(p, load_lock(LOCK))
+    assert e.value.code == 2
+    assert "widget-bogus" in e.value.msg
