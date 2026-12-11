@@ -14,7 +14,7 @@ from typing import Any
 import jsonschema
 
 from nix_apify.errors import EXIT_USAGE, HarnessError
-from nix_apify.filter import load_filter
+from nix_apify.filter import preflight_filter
 from nix_apify.ledger import validate_run_id
 from nix_apify.profile import load_contract, load_profile
 from nix_apify.transforms import RunContext, TransformError, apply, delete_path
@@ -143,7 +143,7 @@ def normalize(
     records_path = out_dir / "records" / profile.record / profile.slug / f"{run_id}.jsonl"
     rejects_path = out_dir / "rejects" / profile.record / profile.slug / f"{run_id}.jsonl"
 
-    flt = load_filter(harness.filter_entry, harness.python_path) if harness.filter_entry else None
+    flt = preflight_filter(harness)
     try:
         jsonschema.Draft202012Validator.check_schema(contract)
     except jsonschema.SchemaError:

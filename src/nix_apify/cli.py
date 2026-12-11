@@ -17,6 +17,7 @@ from nix_apify import __version__, agents_md, clispec
 from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness, schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
+from nix_apify.filter import preflight_filter
 from nix_apify.ledger import Ledger
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
@@ -150,6 +151,7 @@ def _emit(args: argparse.Namespace, summary: dict, lines: list[str]) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
+    preflight_filter(harness)  # an unloadable filter exits 7 before any request, lock or ledger line
     api = _api(harness)  # token check first: nothing else runs without it
     stored = load_plan(harness.state_root(), args.plan_hash)
     actors = args.harness.parent / "actors"
@@ -263,6 +265,7 @@ def cmd_spend(args: argparse.Namespace) -> int:
 
 def cmd_plan(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
+    preflight_filter(harness)  # a plan is a promise to run: not one for a filter that cannot load
     _slug(args.slug)
     knobs = _knobs(args.knobs)
     state = harness.state_root()

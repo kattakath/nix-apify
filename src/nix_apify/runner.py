@@ -29,6 +29,7 @@ from nix_apify.errors import (
     EXIT_USAGE,
     HarnessError,
 )
+from nix_apify.filter import preflight_filter
 from nix_apify.ledger import TERMINAL, Ledger, validate_run_id
 from nix_apify.normalize import NormalizeResult, canonical_ts, normalize_run, write_run_context
 from nix_apify.plan import Plan, check_cap, check_minimal_cap, make_plan, plan_hash_of, write_plan
@@ -435,6 +436,7 @@ def refresh(
     **run_kw: Any,
 ) -> RefreshResult:
     """plan -> run -> fetch -> normalize."""
+    preflight_filter(harness)  # before the plan file, the ledger lock and every request
     root = Path(harness_path).parent
     profile = load_profile(root / "actors" / f"{slug}.toml")
     lock = load_lock(root / "actors" / f"{slug}.lock.json")

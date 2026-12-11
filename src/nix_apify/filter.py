@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from nix_apify.errors import EXIT_FILTER, HarnessError
 
@@ -48,3 +49,11 @@ def load_filter(entry: str, python_path: list[Path]) -> Callable[[dict], FilterD
             raise HarnessError(EXIT_FILTER, f"filter {entry!r} raised {type(e).__name__}") from None
 
     return call
+
+
+def preflight_filter(harness: Any) -> Callable[[dict], FilterDecision] | None:
+    """Load the harness's configured filter (None when there is none). `plan`, `run` and `refresh` call
+    this before any network request, ledger line or plan file, so a filter that cannot load costs nothing."""
+    if not harness.filter_entry:
+        return None
+    return load_filter(harness.filter_entry, harness.python_path)
