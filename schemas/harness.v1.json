@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kattakath/nix-apify/schemas/harness.v1.json",
+  "title": "harness.v1",
+  "description": "A consumer's harness.toml: names its CLI and env vars, its monthly $ cap, its canonical input knobs and an optional record filter.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["consumer", "budget", "input"],
+  "properties": {
+    "consumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cli", "env_prefix", "data_env", "state_env"],
+      "properties": {
+        "cli": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "env_prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "data_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "state_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "token_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$", "default": "APIFY_TOKEN" }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["monthly_usd"],
+      "properties": {
+        "monthly_usd": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["knobs"],
+      "properties": {
+        "knobs": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry"],
+      "properties": {
+        "entry": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$" },
+        "python_path": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    }
+  }
+}

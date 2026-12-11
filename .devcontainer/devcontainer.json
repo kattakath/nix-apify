@@ -1,0 +1,39 @@
+{
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "terminal.integrated.profiles.linux": {
+          "bash": {
+            "path": "bash"
+          },
+          "claude": {
+            "args": [
+              "-lc",
+              "exec nix develop github:kattakath/nix-config#fleet -c claude"
+            ],
+            "icon": "claude",
+            "path": "bash"
+          },
+          "nix develop": {
+            "args": [
+              "-lc",
+              "exec nix develop"
+            ],
+            "icon": "beaker",
+            "path": "bash"
+          }
+        }
+      }
+    }
+  },
+  "image": "ghcr.io/kattakath/devcontainer:1",
+  "name": "nix-apify",
+  "onCreateCommand": "git -C / config --global --add safe.directory ${containerWorkspaceFolder}",
+  "postCreateCommand": "direnv allow ${containerWorkspaceFolder}",
+  "workspaceFolder": "/workspaces/nix-apify",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/nix-apify,type=bind"
+}

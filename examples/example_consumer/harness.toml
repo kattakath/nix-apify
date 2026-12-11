@@ -1,0 +1,14 @@
+# Example consumer harness (schema harness.v1). Synthetic: a "widgets" catalogue.
+[consumer]
+cli = "widgets"
+env_prefix = "EXAMPLE"
+data_env = "EXAMPLE_DATA"
+state_env = "EXAMPLE_STATE"
+# token_env defaults to APIFY_TOKEN
+
+[budget]
+monthly_usd = 5.0
+
+[input]
+# canonical knobs a profile may alias
+knobs = ["query", "limit", "urls"]

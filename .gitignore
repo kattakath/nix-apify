@@ -1,0 +1,28 @@
+# NO DATA IN THIS REPO. Data lives under the DATA root ($<data_env>) and the STATE root ($<state_env>),
+# both outside any git tree.
+*.jsonl
+*.ndjson
+*.csv
+*.parquet
+*.sqlite
+*.db
+/data/
+/raw/
+
+# Secrets and per-operator env
+.env
+.env.*
+.envrc.local
+!.envrc
+
+# Build / tool state
+/result
+/result-*
+/.direnv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Subagent-driven-development working notes
+.superpowers/
