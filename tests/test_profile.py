@@ -234,7 +234,8 @@ def test_coalesce_arm_pipeline_reading_a_dropped_path_refused(tmp_path):
     from nix_apify.errors import EXIT_USAGE, HarnessError
     from nix_apify.profile import load_profile
 
-    path = _profile_with_map(tmp_path, 'id = "coalesce(a|lower, secret.inner|first)"\n', '"secret"')
+    # the exact dropped path behind a pipe: only a per-arm parse sees `secret`, not `secret|first`
+    path = _profile_with_map(tmp_path, 'id = "coalesce(a|lower, secret|first)"\n', '"secret"')
     with pytest.raises(HarnessError) as e:
         load_profile(path)
     assert e.value.code == EXIT_USAGE and "drop" in e.value.msg
