@@ -175,3 +175,44 @@ def test_str_in_a_pipeline():
     assert apply("n|str", {"n": 7}) == "7"
     assert apply("n|str", {"n": None}) is None
     assert apply("n|str", {}) is None
+
+
+# ---- coalesce arms are full pipelines ----
+def test_coalesce_arm_pipelines():
+    spec = "coalesce(madeIso|iso8601, madeEpoch|iso8601)"
+    assert apply(spec, {"madeIso": "2026-12-01T12:00:00+02:00"}) == "2026-12-01T10:00:00Z"
+    assert apply(spec, {"madeEpoch": 0}) == "1970-01-01T00:00:00Z"
+    assert apply(spec, {}) is None
+
+
+def test_coalesce_arm_pipeline_then_outer_chain():
+    assert apply("coalesce(a|first, b)|lower", {"a": ["X"], "b": "Y"}) == "x"
+    assert apply("coalesce(a|first, b)|lower", {"a": [], "b": "Y"}) == "y"  # first of [] is null: next arm
+
+
+def test_coalesce_nested_calls_keep_their_commas():
+    assert apply("coalesce(a, coalesce(b, c)|lower, const(x,y))", {"c": "Q"}) == "q"
+    assert apply("coalesce(a, coalesce(b, c), const(x,y))", {}) == "x,y"
+    assert apply("coalesce(a, const(5)|str)", {}) == "5"
+
+
+def test_coalesce_arm_transform_error_rejects_the_row():
+    with pytest.raises(TransformError):
+        apply("coalesce(a|int, b)", {"a": "not a number", "b": 1})
+
+
+def test_coalesce_arms_validated_at_load():
+    from nix_apify.transforms import validate_spec
+
+    validate_spec("coalesce(a|int, b.c|lower|first)")
+    validate_spec("coalesce(a, coalesce(b, c|int))|str")
+    for bad in ("coalesce(a|nope, b)", "coalesce(a, b|)", "coalesce(a, )", "coalesce(a, coalesce(b)",
+                "coalesce(a, b))", "coalesce(a, b)x", "coalesce(a, const())", "coalesce(a, b(c))"):  # fmt: skip
+        with pytest.raises(TransformError):
+            validate_spec(bad)
+
+
+def test_coalesce_source_paths_cover_every_arm():
+    from nix_apify.transforms import source_paths
+
+    assert source_paths("coalesce(a|int, coalesce(b.c, const(z)), d|lower)") == ["a", "b.c", "d"]

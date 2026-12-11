@@ -1,4 +1,5 @@
-"""Declarative mapping: `path|t1|t2`, `coalesce(a,b)`, `const(x)`. Pure functions, stdlib only."""
+"""Declarative mapping: `path|t1|t2`, `coalesce(a|t, b)` (arms are full pipelines), `const(x)`.
+Pure functions, stdlib only."""
 
 from __future__ import annotations
 
@@ -211,36 +212,73 @@ TRANSFORMS: dict[str, Callable] = {
     "const": _const,
 }
 
-_CALL = re.compile(r"^(coalesce|const)\((.*?)\)(?:\|(.*))?$", re.S)
+_CALL = re.compile(r"^(coalesce|const)\(")
 _VALUE_TRANSFORMS = {k for k in TRANSFORMS if k not in ("coalesce", "const")}
 
 
 @dataclass(frozen=True)
 class Spec:
     kind: str  # "path" | "coalesce" | "const"
-    args: tuple[str, ...]
+    args: tuple[str, ...]  # path: (path,); const: (literal,); coalesce: ()
     chain: tuple[str, ...]
+    arms: tuple[Spec, ...] = ()  # coalesce: each arm is a full spec (source + its own pipeline)
+
+
+def _closing(s: str, open_at: int) -> int:
+    """Index of the `)` closing the `(` at open_at; parentheses nest."""
+    depth = 0
+    for i in range(open_at, len(s)):
+        if s[i] == "(":
+            depth += 1
+        elif s[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise TransformError("unbalanced parentheses")
+
+
+def _split_top(s: str) -> list[str]:
+    """Split on commas outside any nested call: a comma inside parentheses belongs to the inner call."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(s):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(s[start:i])
+            start = i + 1
+    parts.append(s[start:])
+    return parts
 
 
 def parse_spec(spec: str) -> Spec:
-    """Parse `path|t1|t2`, `coalesce(a,b)|t..`, `const(x)|t..`; TransformError if malformed."""
+    """Parse `path|t1|t2`, `coalesce(arm,arm..)|t..` (each arm a full spec), `const(x)|t..`;
+    TransformError if malformed."""
     if not isinstance(spec, str) or not spec.strip():
         raise TransformError("empty spec")
-    m = _CALL.match(spec.strip())
+    text = spec.strip()
+    arms: tuple[Spec, ...] = ()
+    m = _CALL.match(text)
     if m:
-        kind, inner, rest = m.group(1), m.group(2), m.group(3)
-        chain = rest.split("|") if rest is not None else []
+        kind = m.group(1)
+        close = _closing(text, m.end() - 1)
+        inner, rest = text[m.end() : close], text[close + 1 :]
+        if rest and not rest.startswith("|"):
+            raise TransformError(f"unexpected text after {kind}(...)")
+        chain = rest[1:].split("|") if rest else []
         if kind == "const":
             if not inner.strip():
                 raise TransformError("const() needs a value")
             args: tuple[str, ...] = (inner,)
             _const(inner)  # rejects non-finite literals
         else:
-            args = tuple(p.strip() for p in inner.split(","))
-            if not all(args):
-                raise TransformError("coalesce() needs non-empty paths")
+            parts = [p.strip() for p in _split_top(inner)]
+            if not all(parts):
+                raise TransformError("coalesce() needs non-empty arms")
+            args, arms = (), tuple(parse_spec(p) for p in parts)
     else:
-        head, *chain = spec.split("|")
+        head, *chain = text.split("|")
         kind, args = "path", (head.strip(),)
         if "(" in head or ")" in head or not args[0]:
             raise TransformError(f"malformed source {head.strip()!r}")
@@ -250,17 +288,22 @@ def parse_spec(spec: str) -> Spec:
     for name in names:
         if name not in _VALUE_TRANSFORMS:
             raise TransformError(f"unknown transform {name!r}")
-    return Spec(kind, args, names)
+    return Spec(kind, args, names, arms)
 
 
 def validate_spec(spec: str) -> None:
     parse_spec(spec)
 
 
+def _paths(s: Spec) -> list[str]:
+    if s.kind == "coalesce":
+        return [p for arm in s.arms for p in _paths(arm)]
+    return list(s.args) if s.kind == "path" else []
+
+
 def source_paths(spec: str) -> list[str]:
-    """The raw-item paths a spec reads (const reads none)."""
-    s = parse_spec(spec)
-    return [] if s.kind == "const" else list(s.args)
+    """The raw-item paths a spec reads, every coalesce arm included (const reads none)."""
+    return _paths(parse_spec(spec))
 
 
 def delete_path(item: Any, path: str) -> None:
@@ -287,18 +330,26 @@ def apply(spec: str, item: dict) -> Any:
     """
     s = parse_spec(spec)
     try:
-        if s.kind == "const":
-            value = _const(s.args[0])
-        elif s.kind == "coalesce":
-            value = _coalesce(item, *s.args)
-        else:
-            value = get_path(item, s.args[0])
-        for name in s.chain:
-            if value is None:
-                return None
-            value = TRANSFORMS[name](value)
+        return _evaluate(s, item)
     except TransformError:
         raise
     except (ValueError, OverflowError, TypeError, ArithmeticError) as e:
         raise TransformError(f"{type(e).__name__}") from None
+
+
+def _evaluate(s: Spec, item: dict) -> Any:
+    if s.kind == "const":
+        value = _const(s.args[0])
+    elif s.kind == "coalesce":  # the first arm whose whole pipeline yields non-null; an arm's error rejects
+        value = None
+        for arm in s.arms:
+            value = _evaluate(arm, item)
+            if value is not None:
+                break
+    else:
+        value = get_path(item, s.args[0])
+    for name in s.chain:
+        if value is None:
+            return None
+        value = TRANSFORMS[name](value)
     return value

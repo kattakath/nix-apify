@@ -210,3 +210,31 @@ def test_lock_minimal_max_charge_schema(tmp_path, mutate):
     with pytest.raises(HarnessError) as e:
         load_lock(p)
     assert e.value.code == EXIT_USAGE
+
+
+def _profile_with_map(tmp_path, map_lines: str, drop: str = ""):
+    base = (
+        (Path(__file__).parent / "fixtures" / "profiles" / "widget-finder.toml").read_text().split("[map]")[0]
+    )
+    p = tmp_path / "widget-finder.toml"
+    p.write_text(base + "[map]\n" + map_lines + (f"\n[map.drop]\nfields = [{drop}]\n" if drop else ""))
+    return p
+
+
+def test_coalesce_arm_unknown_transform_refused_at_load(tmp_path):
+    from nix_apify.errors import EXIT_USAGE, HarnessError
+    from nix_apify.profile import load_profile
+
+    with pytest.raises(HarnessError) as e:
+        load_profile(_profile_with_map(tmp_path, 'id = "coalesce(a, b|nope)"\n'))
+    assert e.value.code == EXIT_USAGE and "nope" in e.value.msg
+
+
+def test_coalesce_arm_pipeline_reading_a_dropped_path_refused(tmp_path):
+    from nix_apify.errors import EXIT_USAGE, HarnessError
+    from nix_apify.profile import load_profile
+
+    path = _profile_with_map(tmp_path, 'id = "coalesce(a|lower, secret.inner|first)"\n', '"secret"')
+    with pytest.raises(HarnessError) as e:
+        load_profile(path)
+    assert e.value.code == EXIT_USAGE and "drop" in e.value.msg
