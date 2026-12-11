@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import xml.etree.ElementTree as ET  # pytest's own JUnit report, in a temp dir push-check made
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -299,6 +300,42 @@ def _scan(root: Path, files: list[str], vocab: re.Pattern[str] | None) -> list[s
     return out
 
 
+def _passed(report: Path) -> int:
+    """Tests that passed per pytest's JUnit report (tests - failures - errors - skipped); 0 when unreadable."""
+    try:
+        top = ET.parse(report).getroot()
+    except (OSError, ET.ParseError):
+        return 0
+    suites = [top] if top.tag == "testsuite" else list(top.iter("testsuite"))
+    try:
+        return sum(
+            int(s.get("tests", 0)) - sum(int(s.get(k, 0)) for k in ("failures", "errors", "skipped"))
+            for s in suites
+        )
+    except ValueError:
+        return 0
+
+
+def _test_problems(root: Path, run: _RunFn) -> list[str]:
+    """`<test python> -m pytest -q` in root: red, or green with no test passed (all skipped, none
+    collected), is a problem. The JUnit report goes to a temp dir outside root, so it is never untracked."""
+    python = os.environ.get(TEST_PYTHON_ENV) or "python"
+    with tempfile.TemporaryDirectory(prefix="nix-apify-pytest-") as tmp:
+        report = Path(tmp) / "junit.xml"
+        try:
+            argv = [python, "-m", "pytest", "-q", f"--junitxml={report}"]
+            code = run(argv, cwd=root, check=False).returncode
+        except OSError:
+            return [
+                f"tests could not run (`{python}` not found; run from the Actor's dev shell or `nix run`)"
+            ]
+        if code != 0:
+            return [f"tests failed (pytest exit {code}; is pytest available? run from the Actor's dev shell)"]
+        if _passed(report) < 1:
+            return ["tests: no test passed (all skipped, none collected, or no pytest report)"]
+    return []
+
+
 def push_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
     """Every reason this Actor must not be pushed (empty = pass). Offline; never prints a matched text."""
     return _check(root, run)[0]
@@ -336,18 +373,7 @@ def _check(root: Path, run: _RunFn) -> tuple[list[str], Manifest | None]:
     if not (root / "tests").is_dir():
         problems.append("no tests")
     else:
-        try:
-            python = os.environ.get(TEST_PYTHON_ENV) or "python"
-            code = run([python, "-m", "pytest", "-q"], cwd=root, check=False).returncode
-        except OSError:
-            problems.append(
-                f"tests could not run (`{python}` not found; run from the Actor's dev shell or `nix run`)"
-            )
-        else:
-            if code != 0:
-                problems.append(
-                    f"tests failed (pytest exit {code}; is pytest available? run from the Actor's dev shell)"
-                )
+        problems += _test_problems(root, run)
 
     if tracked is not None:
         # `apify push` uploads every file git does not ignore, so an untracked one would go out unscanned.
@@ -360,11 +386,34 @@ def _check(root: Path, run: _RunFn) -> tuple[list[str], Manifest | None]:
     return problems, manifest
 
 
+TEMPLATE_NAMES = ("python-start",)  # Apify template names an Actor must not keep (templates.actor's upstream)
+
+
+def _unrenamed_problems(root: Path) -> list[str]:
+    """An Actor still carrying its template's identity: `.actor/actor.json` name equal to its
+    `meta.templateId` (or a known template name), or `meta.generatedBy` still the `<FILL-IN...>` placeholder.
+    Refused by push and publish-check only: push-check (the template's own flake check) stays green on a
+    fresh `nix flake init`."""
+    doc, _ = _read_json_object(root, ".actor/actor.json")
+    if doc is None:
+        return []  # push-check already reports a missing or invalid actor.json
+    meta = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
+    out = []
+    name = doc.get("name")
+    if isinstance(name, str) and (name == meta.get("templateId") or name in TEMPLATE_NAMES):
+        out.append(f".actor/actor.json: name is still the template's ({name}); rename the Actor")
+    generated = meta.get("generatedBy")
+    if isinstance(generated, str) and generated.startswith("<FILL-IN"):
+        out.append(".actor/actor.json: meta.generatedBy is still the template's <FILL-IN...> placeholder")
+    return out
+
+
 def push(root: Path, run: _RunFn = subprocess.run, *, tests_run: _RunFn = subprocess.run) -> int:
     """push-check, then `secret exec APIFY_TOKEN=<item> -- apify push`. Any problem prints and returns 2 with
     `apify` never started. `secret` reads the token from the Keychain by item NAME; it never reaches this
-    process."""
+    process. Also refuses an Actor still named as its template (_unrenamed_problems)."""
     problems, manifest = _check(root, tests_run)
+    problems += _unrenamed_problems(root)
     item = manifest.apify_token_item if manifest else None
     if not problems and not item:
         problems.append("actor.toml: [secrets] apify_token_item is required to push")
@@ -508,7 +557,7 @@ def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
     """Every reason this Actor must not be published to the Store: push-check's, plus the Store rules.
     Offline; never prints a matched text."""
     problems, manifest = _check(root, run)
-    problems += _readme_problems(root)
+    problems += _unrenamed_problems(root) + _readme_problems(root)
     if manifest is None:
         return problems  # actor.toml itself is unusable; load_manifest's problem is already listed
     if manifest.publish_intent != "store":

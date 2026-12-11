@@ -373,12 +373,22 @@
                   grep -q ${inputs.apify-actor-templates.rev} ${./templates/actor}/$f \
                     || { echo "actor-template-upstream-drift: templates/actor/$f does not name the pinned rev" >&2; exit 1; }
                 done
-                cp -r ${./templates/actor} t; chmod -R u+w t
-                vendored="$(grep -v -e '^#' -e '^[+-]' -e '^$' t/UPSTREAM | head -n 1)"
-                echo '# edited by hand' >> "t/$vendored"
-                if python3 -I ${checker} ${upstream} t 2>/dev/null; then
-                  echo "actor-template-upstream-drift: a hand-edited $vendored passed" >&2; exit 1
-                fi
+                # each mutation of a fresh copy must go red
+                n=0
+                red() {
+                  n=$((n + 1)); cp -r ${./templates/actor} "t$n"; chmod -R u+w "t$n"; (cd "t$n" && eval "$2")
+                  if python3 -I ${checker} ${upstream} "t$n" 2>/dev/null; then
+                    echo "actor-template-upstream-drift: $1 passed" >&2; exit 1
+                  fi
+                }
+                vendored="$(grep -v -e '^#' -e '^[+-]' -e '^$' ${./templates/actor}/UPSTREAM | head -n 1)"
+                red "a hand-edited $vendored" "echo '# edited by hand' >> '$vendored'"
+                red "a .gitignore not starting with upstream's bytes" \
+                  "{ printf x; cat .gitignore; } > g && mv g .gitignore"
+                red "a .gitignore appending a ! (un-ignore) line" "echo '!storage' >> .gitignore"
+                red "an UPSTREAM missing $vendored" "grep -vx '$vendored' UPSTREAM > u && mv u UPSTREAM"
+                red "a + line for a path other than .gitignore" \
+                  "sed 's|^$vendored\$|+$vendored|' UPSTREAM > u && mv u UPSTREAM"
                 touch "$out"
               '';
 

@@ -1,6 +1,6 @@
 """Pay-per-event charging, wired and OFF by default (nix-apify overlay).
 
-`await charge("item")` wherever the Actor does a billable thing. While actor.toml `[pricing] enabled` is
+`await charge("item-extracted")` wherever the Actor does a billable thing (my_actor/main.py: per record). While actor.toml `[pricing] enabled` is
 not true it does nothing, so a private or client Actor needs no prices. When it is true it calls the SDK's
 `Actor.charge`, and `actor publish-check` requires every event in .actor/pay_per_event.json priced above 0.
 """

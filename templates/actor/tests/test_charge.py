@@ -16,7 +16,7 @@ def _manifest(tmp_path, enabled):
 def test_charge_is_a_no_op_while_pricing_is_off(monkeypatch, tmp_path):
     monkeypatch.setattr(charging, "MANIFEST", _manifest(tmp_path, "false"))
     monkeypatch.delitem(sys.modules, "apify", raising=False)
-    assert asyncio.run(charging.charge("item")) is None
+    assert asyncio.run(charging.charge("item-extracted")) is None
     assert "apify" not in sys.modules  # the SDK was never imported
 
 
@@ -30,5 +30,5 @@ def test_charge_calls_the_sdk_when_pricing_is_on(monkeypatch, tmp_path):
             calls.append((event_name, count))
 
     monkeypatch.setitem(sys.modules, "apify", types.SimpleNamespace(Actor=Actor))
-    asyncio.run(charging.charge("item", count=3))
-    assert calls == [("item", 3)]
+    asyncio.run(charging.charge("item-extracted", count=3))
+    assert calls == [("item-extracted", 3)]

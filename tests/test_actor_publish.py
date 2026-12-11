@@ -5,9 +5,9 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from actor_runs import ok_run
 
 from nix_apify import actor, cli
 
@@ -29,10 +29,6 @@ intent = "store"
 generic = true
 target_sites = []
 """
-
-
-def ok_run(argv, **kw):
-    return SimpleNamespace(returncode=0)
 
 
 def git(root, *args):
@@ -72,6 +68,22 @@ def edit_toml(root, old, new):
 
 def test_all_green(root):
     assert check(root) == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "needle"),
+    [
+        ({"name": "python-start", "meta": {"templateId": "python-start"}}, "still the template's"),
+        ({"meta": {"generatedBy": "<FILL-IN-MODEL>"}}, "generatedBy"),
+    ],
+)
+def test_unrenamed_actor_refused(root, fields, needle):
+    path = root / ".actor" / "actor.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc.update(fields)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    seal(root)
+    assert any(needle in p for p in check(root))
 
 
 def test_includes_push_check_problems(root):

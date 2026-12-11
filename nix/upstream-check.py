@@ -2,7 +2,8 @@
 
 UPSTREAM (in the template) accounts for every file of the pinned upstream template, one per line:
   <path>    vendored: byte-equal to upstream's <path>
-  +<path>   ours, beginning with upstream's bytes (the overlay appends after them)
+  +<path>   ours, beginning with upstream's bytes (the overlay appends after them; .gitignore only, and no
+            `!` line in the appended part)
   -<path>   not vendored: ours replaces it (the comment above the line says why)
   # ...     a comment; blank lines are ignored
 Fails when a vendored file differs or is missing, a `+` file does not start with upstream's bytes, an
@@ -12,6 +13,8 @@ Usage: python3 -I upstream-check.py <pinned python-start dir> <templates/actor d
 
 import sys
 from pathlib import Path
+
+APPEND_ONLY = (".gitignore",)  # one root ignore file per repo, so ours must extend upstream's in place
 
 upstream, ours = Path(sys.argv[1]), Path(sys.argv[2])
 problems: list[str] = []
@@ -23,6 +26,8 @@ for line in (ours / "UPSTREAM").read_text(encoding="utf-8").splitlines():
     mode, path = (line[0], line[1:]) if line[0] in "+-" else ("=", line)
     if path in listed:
         problems.append(f"{path}: listed twice")
+    if mode == "+" and path not in APPEND_ONLY:
+        problems.append(f"{path}: + (append) is allowed only for {', '.join(APPEND_ONLY)}")
     listed[path] = mode
 
 have = {p.relative_to(upstream).as_posix() for p in upstream.rglob("*") if p.is_file()}
@@ -49,6 +54,12 @@ for path, mode in sorted(listed.items()):
         problems.append(f"{path}: differs from the pinned upstream (vendored files are never edited)")
     if mode == "+" and not got.startswith(want):
         problems.append(f"{path}: does not begin with the pinned upstream's bytes (append only)")
+    elif mode == "+":
+        appended = got[len(want) :].decode("utf-8", "replace").splitlines()
+        if any(ln.lstrip().startswith("!") for ln in appended):
+            problems.append(
+                f"{path}: the appended part has a ! line, which would un-ignore an upstream ignore"
+            )
 for p in problems:
     print(f"actor-template-upstream-drift: {p}", file=sys.stderr)
 sys.exit(1 if problems else 0)

@@ -18,11 +18,14 @@ after editing either, run `my-actor claude-md` and commit both (`nix flake check
 ## Layout
 
 - **Apify's python-start template** (the files `UPSTREAM` lists, from the commit `NOTICE` names):
-  `Dockerfile`, `requirements.txt`, `my_actor/main.py` (the SDK entry point), `.actor/actor.json`,
-  `.actor/input_schema.json`, `.actor/output_schema.json`. Apify's own agent guidance for them is
+  `Dockerfile`, `requirements.txt`, `.actor/actor.json`, `.actor/input_schema.json`,
+  `.actor/output_schema.json`. (`requirements.txt` still lists Beautiful Soup, which nothing imports now;
+  drop it when you pin your own dependencies.) Apify's own agent guidance for them is
   https://github.com/apify/actor-templates/blob/a54e6087056a6b4cb058484d172b3d3fe60c58a4/templates/python-start/AGENTS.md
   (the template's AGENTS.md at that commit); where it says `apify push`, use `actor push`.
-- **nix-apify overlay:** `actor.toml` (manifest), `records/item.v1.json` (the record contract),
+- **nix-apify overlay:** `my_actor/main.py` (the SDK entry point: input, fetch, `Actor.push_data` of what
+  `extract()` returns, `await charge("item-extracted")` per record), `actor.toml` (manifest),
+  `records/item.v1.json` (the record contract),
   `my_actor/extract.py` (SDK-free logic), `my_actor/charge.py` (pay-per-event, off by default),
   `tests/` (offline), `harness.toml` + `actors/` (capped cloud test runs).
 
@@ -34,6 +37,8 @@ after editing either, run `my-actor claude-md` and commit both (`nix flake check
   only wires the SDK (input, `Actor.push_data`, `await charge(...)` from `my_actor/charge.py`).
 - **Push only through the gate:** `nix run .#my-actor -- actor push` (push-check, then `apify push` with
   the token read by Keychain item NAME). Never a raw `apify push`; ask the operator first either way.
+  `secret` is the operator's own tool, not a Nix package: it must be on your PATH (run from your shell
+  or `nix develop`). Push refuses an Actor still named `python-start` or with a `<FILL-IN...>` generatedBy.
 - **Paid commands** (`my-actor run`, `my-actor refresh`, `nix run .#refresh`) spend money: ask the
   operator first. A test run of this Actor is capped (`profile add --mode compute`, `actors/README.md`).
 - **No data in this repo:** raw rows, records and rejects live under `$MY_ACTOR_DATA`; the ledger and

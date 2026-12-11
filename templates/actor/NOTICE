@@ -1,7 +1,20 @@
-The files listed in UPSTREAM come from Apify's actor-templates repository, templates/python-start, at commit
-a54e6087056a6b4cb058484d172b3d3fe60c58a4 (2026-12-11), copied unmodified:
+The files UPSTREAM lists without a leading - come from Apify's actor-templates repository,
+templates/python-start, at commit a54e6087056a6b4cb058484d172b3d3fe60c58a4 (2026-12-11), as copied at
+`nix flake init` (.gitignore is upstream's with a block appended; in your Actor repo you may change them):
 https://github.com/apify/actor-templates/tree/a54e6087056a6b4cb058484d172b3d3fe60c58a4/templates/python-start
-That repository ships no LICENSE file; its package.json declares "license": "ISC".
 Apify's agent guidance for these files (not copied here):
 https://github.com/apify/actor-templates/blob/a54e6087056a6b4cb058484d172b3d3fe60c58a4/templates/python-start/AGENTS.md
-Everything else is the nix-apify overlay (MIT); .gitignore is upstream's, byte for byte, plus an appended block.
+Everything else is the nix-apify overlay (MIT).
+
+Licence of the upstream files: that repository ships no LICENSE file and no copyright line. The license
+field of apify/actor-templates package.json at a54e6087056a6b4cb058484d172b3d3fe60c58a4 is "ISC", whose
+permission notice (SPDX ISC) is:
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is
+hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE
+INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF
+USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.

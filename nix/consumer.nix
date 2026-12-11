@@ -180,7 +180,8 @@ in
     # GOES RED WHEN: in a git work tree of the consumer's tracked files, `actor gen-schemas --check` finds
     # .actor/dataset_schema.json drifted from the record contract, or `actor push-check` refuses (schema
     # drift, actor.json / input schema, adult vocabulary or a token-shaped string, a draft-07 violation,
-    # pytest red, an untracked file); or a copy with a drifted schema, or an untracked file, passes.
+    # pytest red or no test passed, an untracked file); or a copy with a drifted schema, an untracked
+    # file, or a failing test passes.
     actor = checkWith "actor" [ pkgs.git ] ''
       ${testPythonEnv}
       copy
@@ -191,6 +192,11 @@ in
       rc=0; ${exe} actor push-check --root c >/dev/null 2>&1 || rc=$?
       [ "$rc" = 2 ] || fail "an untracked file gave push-check exit $rc, not 2"
       rm c/stray.txt
+      printf 'def test_red():\n    assert False\n' > c/tests/test_red_proof.py
+      git -C c add tests/test_red_proof.py
+      rc=0; ${exe} actor push-check --root c >/dev/null 2>&1 || rc=$?
+      [ "$rc" = 2 ] || fail "a failing test gave push-check exit $rc, not 2"
+      git -C c rm -q --cached tests/test_red_proof.py && rm c/tests/test_red_proof.py
       echo >> c/.actor/dataset_schema.json
       rc=0; ${exe} actor gen-schemas --check --root c >/dev/null 2>&1 || rc=$?
       [ "$rc" = 1 ] || fail "a drifted dataset_schema.json gave gen-schemas --check exit $rc, not 1"

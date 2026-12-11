@@ -1,9 +1,9 @@
 """The Actor's extraction logic, SDK-free (nix-apify overlay).
 
 Keep everything that turns a page into records here, with no `import apify`: tests/ run it offline under
-Nix, while the SDK exists only in the Actor's Docker image (my_actor/main.py). This starter does what the
-template's main.py does with Beautiful Soup, using only the standard library: every h1-h6 heading as an
-item.v1 record (records/item.v1.json).
+Nix, while the SDK exists only in the Actor's Docker image. my_actor/main.py pushes exactly what this
+returns, so the image runs the tested code. This starter takes every h1-h6 heading (as Apify's python-start
+did with Beautiful Soup, here with the standard library) as an item.v1 record (records/item.v1.json).
 """
 
 from __future__ import annotations

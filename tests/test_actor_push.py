@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from actor_runs import ok_run, write_report
 
 from nix_apify import actor, cli
 from nix_apify.errors import EXIT_USAGE, HarnessError
@@ -16,18 +17,15 @@ VOCAB = r"\b(forbiddenword)\b"  # synthetic: the real denylist arrives from the 
 TOKEN = "apify_api_" + "A1b2C3d4E5" * 3  # token-shaped, assembled so this file holds no literal one
 
 
-def ok_run(argv, **kw):
-    return SimpleNamespace(returncode=0)
-
-
 class Recorder:
-    """A `subprocess.run` stand-in that records argv and cwd."""
+    """A `subprocess.run` stand-in that records argv and cwd (and writes pytest's report when asked)."""
 
-    def __init__(self, code=0):
-        self.code, self.calls = code, []
+    def __init__(self, code=0, **report):
+        self.code, self.calls, self.report = code, [], report
 
     def __call__(self, argv, **kw):
         self.calls.append((list(argv), kw.get("cwd")))
+        write_report(argv, **self.report)
         return SimpleNamespace(returncode=self.code)
 
 
@@ -159,7 +157,7 @@ def test_untracked_listing_failure_is_a_problem(root, monkeypatch):
 def test_files_the_tests_create_are_listed_as_untracked(root):
     def run(argv, **kw):
         (root / "made-by-tests.txt").write_text("x\n", encoding="utf-8")
-        return SimpleNamespace(returncode=0)
+        return ok_run(argv)
 
     assert any(p.startswith("made-by-tests.txt") and "untracked" in p for p in check(root, run=run))
 
@@ -279,14 +277,32 @@ def test_tests_run_via_injected_runner(root):
     assert check(root, run=rec) == []
     assert len(rec.calls) == 1
     argv, cwd = rec.calls[0]
-    assert argv[-3:] == ["-m", "pytest", "-q"] and Path(cwd) == root
+    assert argv[1:4] == ["-m", "pytest", "-q"] and Path(cwd) == root
+    # the JUnit report goes outside the Actor root, so it is never an untracked file there
+    (report,) = [a.split("=", 1)[1] for a in argv if a.startswith("--junitxml=")]
+    assert not Path(report).is_relative_to(root)
 
 
 def test_tests_run_with_plain_python_by_default(root, monkeypatch):
     monkeypatch.delenv("NIX_APIFY_TEST_PYTHON", raising=False)
     rec = Recorder()
     check(root, run=rec)
-    assert rec.calls[0][0] == ["python", "-m", "pytest", "-q"]
+    assert rec.calls[0][0][:4] == ["python", "-m", "pytest", "-q"]
+
+
+@pytest.mark.parametrize("report", [{"passed": 0, "skipped": 3}, {"passed": 0}])
+def test_a_green_run_with_nothing_passed_is_a_problem(root, report):
+    problems = check(root, run=Recorder(**report))
+    assert any("no test passed" in p for p in problems)
+
+
+def test_a_green_run_with_no_report_is_a_problem(root):
+    problems = check(root, run=lambda argv, **kw: SimpleNamespace(returncode=0))
+    assert any("no test passed" in p for p in problems)
+
+
+def test_one_pass_among_skips_is_enough(root):
+    assert check(root, run=Recorder(passed=1, skipped=4)) == []
 
 
 def test_tests_run_with_the_interpreter_the_env_names(root, monkeypatch):
@@ -295,7 +311,7 @@ def test_tests_run_with_the_interpreter_the_env_names(root, monkeypatch):
     monkeypatch.setenv("NIX_APIFY_TEST_PYTHON", "/nix/store/x-test-python/bin/python")
     rec = Recorder()
     check(root, run=rec)
-    assert rec.calls[0][0] == ["/nix/store/x-test-python/bin/python", "-m", "pytest", "-q"]
+    assert rec.calls[0][0][:4] == ["/nix/store/x-test-python/bin/python", "-m", "pytest", "-q"]
 
 
 def test_tests_red_is_a_problem(root):
@@ -343,6 +359,43 @@ def test_push_invokes_secret_exec_with_item_name(root):
     # the item NAME is bound to APIFY_TOKEN (`secret exec` refuses a bare service with no env binding)
     assert argv == ["secret", "exec", "APIFY_TOKEN=apify:token", "--", "apify", "push"]
     assert Path(cwd) == root and len(rec.calls) == 1
+
+
+def set_actor_json(root, **fields):
+    path = root / ".actor" / "actor.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc.update(fields)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    track(root)
+
+
+@pytest.mark.parametrize(
+    ("fields", "needle"),
+    [
+        ({"name": "widget-start", "meta": {"templateId": "widget-start"}}, "still the template's"),
+        ({"name": "python-start"}, "still the template's"),
+        ({"meta": {"generatedBy": "<FILL-IN-MODEL>"}}, "generatedBy"),
+    ],
+)
+def test_push_refuses_an_unrenamed_actor_without_invoking_apify(root, fields, needle, capsys):
+    set_actor_json(root, **fields)
+    rec = Recorder()
+    assert actor.push(root, run=rec, tests_run=ok_run) == EXIT_USAGE
+    assert rec.calls == []
+    assert needle in capsys.readouterr().err
+
+
+def test_push_check_alone_accepts_an_unrenamed_actor(root):
+    # the template's own `nix flake check` (push-check) stays green right after `nix flake init`
+    set_actor_json(
+        root, name="python-start", meta={"templateId": "python-start", "generatedBy": "<FILL-IN-X>"}
+    )
+    assert check(root) == []
+
+
+def test_push_accepts_a_renamed_actor_with_template_meta(root):
+    set_actor_json(root, meta={"templateId": "python-start", "generatedBy": "a tool and model"})
+    assert actor.push(root, run=Recorder(), tests_run=ok_run) == 0
 
 
 def test_push_returns_apify_exit_code(root):

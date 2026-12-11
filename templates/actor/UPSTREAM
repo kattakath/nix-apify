@@ -1,9 +1,10 @@
-# Files from Apify's python-start template, apify/actor-templates templates/python-start at the commit pinned
-# by nix-apify's flake input `apify-actor-templates` (see NOTICE). nix-apify's actor-template-upstream-drift
-# check reads this list: every upstream file is accounted for, one per line.
-#   <path>   vendored verbatim: never edit it here (the check compares bytes)
-#   +<path>  ours, beginning with upstream's bytes; the overlay appends after them
+# Files from Apify's python-start template, apify/actor-templates templates/python-start at the commit
+# nix-apify pinned (see NOTICE), as copied at `nix flake init`. Inside nix-apify, its
+# actor-template-upstream-drift check reads this list, and every upstream file is accounted for, one per line:
+#   <path>   vendored verbatim: never edited in nix-apify's templates/actor (the check compares bytes)
+#   +<path>  ours, beginning with upstream's bytes; the overlay appends after them (.gitignore only)
 #   -<path>  not vendored: ours replaces it
+# In your Actor repo these files are yours: edit them freely (nothing here checks them).
 .actor/actor.json
 .actor/input_schema.json
 .actor/output_schema.json
@@ -11,11 +12,12 @@
 Dockerfile
 my_actor/__init__.py
 my_actor/__main__.py
-my_actor/main.py
 my_actor/py.typed
 requirements.txt
 # upstream's ignores, then nix-apify's data refusals
 +.gitignore
+# ours wires the SDK to my_actor/extract.py and my_actor/charge.py, so the image runs the tested code
+-my_actor/main.py
 # generated from records/item.v1.json by `my-actor actor gen-schemas` (one source)
 -.actor/dataset_schema.json
 # AGENTS.md is generated from CLAUDE.md by `my-actor claude-md`; CLAUDE.md and NOTICE link upstream's
