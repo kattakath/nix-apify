@@ -1,0 +1,159 @@
+import dataclasses
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from nix_apify import cli
+from nix_apify.cost import projected_max
+from nix_apify.errors import EXIT_COST, EXIT_PRICING, EXIT_USAGE, HarnessError
+from nix_apify.plan import load_plan, make_plan, write_plan
+from nix_apify.profile import load_lock, load_profile
+
+FIX = Path(__file__).parent / "fixtures" / "profiles"
+KNOBS = ["query", "limit", "urls"]
+
+
+@pytest.fixture
+def profile():
+    return load_profile(FIX / "widget-finder.toml")
+
+
+@pytest.fixture
+def lock():
+    return load_lock(FIX / "widget-finder.lock.json")
+
+
+def test_projected_max_worst_case(profile, lock):
+    lk = dataclasses.replace(lock, events={"Result": 0.008, "Detail record": 0.009231}, start_fee_usd=0.00005)
+    pr = dataclasses.replace(profile, per_item_events=["Result", "Detail record"])
+    assert projected_max(pr, lk, 10) == 0.17236
+
+
+def test_plan_hash_stable_across_knob_order(profile, lock):
+    a = make_plan(profile, lock, {"query": "gadgets", "limit": "5"}, KNOBS)
+    b = make_plan(profile, lock, {"limit": "5", "query": "gadgets"}, KNOBS)
+    assert a.plan_hash == b.plan_hash and len(a.plan_hash) == 16
+    assert a.canonical == b.canonical
+    c = make_plan(profile, lock, {"query": "sprockets", "limit": "5"}, KNOBS)
+    assert c.plan_hash != a.plan_hash
+    assert a.input == {"withDetails": True, "searchQuery": "gadgets", "maxItems": 5}
+
+
+def test_unknown_knob_exit_2_names_it(profile, lock):
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lock, {"limit": "5", "bogus": "1"}, KNOBS)
+    assert e.value.code == EXIT_USAGE and "bogus" in e.value.msg
+
+
+def test_knob_declared_but_not_aliased_exit_2(profile, lock):
+    p = dataclasses.replace(profile, aliases={"limit": "maxItems"})
+    with pytest.raises(HarnessError) as e:
+        make_plan(p, lock, {"limit": "5", "query": "x"}, KNOBS)
+    assert e.value.code == EXIT_USAGE and "query" in e.value.msg
+
+
+def test_over_cap_exit_3(profile, lock):
+    # 0.006 * 100 + 0.00005 = 0.60005 > 0.50
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lock, {"limit": "100"}, KNOBS)
+    assert e.value.code == EXIT_COST
+    assert "0.60005" in e.value.msg and "0.50" in e.value.msg
+
+
+def test_non_ppe_exit_4(profile, lock):
+    lk = dataclasses.replace(lock, pricing_model="PRICE_PER_DATASET_ITEM")
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lk, {"limit": "5"}, KNOBS)
+    assert e.value.code == EXIT_PRICING
+
+
+def test_input_validated_against_locked_schema(profile, lock):
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lock, {"limit": "5", "query": "123"}, KNOBS)  # JSON 123 -> int, schema: string
+    assert e.value.code == EXIT_USAGE and "searchQuery" in e.value.msg
+
+
+def test_limit_must_be_positive_int(profile, lock):
+    for bad in ("0", "-3", "2.5", '"x"'):
+        with pytest.raises(HarnessError) as e:
+            make_plan(profile, lock, {"limit": bad}, KNOBS)
+        assert e.value.code == EXIT_USAGE, bad
+
+
+def test_limit_resolution_order(profile, lock):
+    # knob wins over profile default over schema default
+    schema = json.loads(json.dumps(lock.input_schema))
+    schema["properties"]["maxItems"]["default"] = 7
+    lk = dataclasses.replace(lock, input_schema=schema)
+    assert make_plan(profile, lk, {}, KNOBS).limit == 7  # schema default
+    p = dataclasses.replace(profile, input_defaults={**profile.input_defaults, "maxItems": 3})
+    assert make_plan(p, lk, {}, KNOBS).limit == 3  # profile default
+    assert make_plan(p, lk, {"limit": "4"}, KNOBS).limit == 4  # knob
+
+
+def test_no_limit_value_exit_3(profile, lock):
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lock, {}, KNOBS)
+    assert e.value.code == EXIT_COST and "limit" in e.value.msg
+
+
+def test_plan_file_written_and_reloadable(profile, lock, tmp_path):
+    plan = make_plan(profile, lock, {"limit": "5", "query": "gadgets"}, KNOBS)
+    path = write_plan(tmp_path, plan)
+    assert path == tmp_path / "plans" / f"{plan.plan_hash}.json"
+    assert load_plan(tmp_path, plan.plan_hash) == plan
+    assert not list((tmp_path / "plans").glob("*.tmp*"))
+    with pytest.raises(HarnessError) as e:
+        load_plan(tmp_path, "0" * 16)
+    assert e.value.code == EXIT_USAGE
+
+
+@pytest.fixture
+def consumer(tmp_path, example_harness, monkeypatch):
+    root = tmp_path / "consumer"
+    (root / "actors").mkdir(parents=True)
+    shutil.copy(example_harness, root / "harness.toml")
+    shutil.copy(FIX / "widget-finder.toml", root / "actors" / "widget-finder.toml")
+    shutil.copy(FIX / "widget-finder.lock.json", root / "actors" / "widget-finder.lock.json")
+    state = tmp_path / "state"
+    monkeypatch.setenv("EXAMPLE_STATE", str(state))
+    return root, state
+
+
+def test_cli_plan_json_small_and_file_written(consumer, capsys):
+    root, state = consumer
+    rc = cli.main(
+        ["--harness", str(root / "harness.toml"), "plan", "widget-finder",
+         "--in", "limit=5", "--in", "query=gadgets", "--json"]
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert rc == 0 and len(out.encode()) <= 1024
+    d = json.loads(out)
+    assert d["slug"] == "widget-finder" and d["limit"] == 5 and d["projected_usd"] == 0.03005
+    assert (state / "plans" / f"{d['plan_hash']}.json").is_file()
+
+
+def test_cli_plan_text_hides_long_input(consumer, capsys):
+    root, _ = consumer
+    long_q = "x" * 500
+    rc = cli.main(
+        ["--harness", str(root / "harness.toml"), "plan", "widget-finder",
+         "--in", "limit=5", "--in", f"query={long_q}"]
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert rc == 0 and long_q not in out and "plan_hash" in out
+
+
+def test_cli_plan_state_unset_exit_2(consumer, monkeypatch, capsys):
+    root, _ = consumer
+    monkeypatch.delenv("EXAMPLE_STATE")
+    rc = cli.main(["--harness", str(root / "harness.toml"), "plan", "widget-finder", "--in", "limit=5"])
+    assert rc == EXIT_USAGE and "EXAMPLE_STATE" in capsys.readouterr().err
+
+
+def test_cli_plan_over_cap_exit_3(consumer, capsys):
+    root, _ = consumer
+    rc = cli.main(["--harness", str(root / "harness.toml"), "plan", "widget-finder", "--in", "limit=100"])
+    assert rc == EXIT_COST

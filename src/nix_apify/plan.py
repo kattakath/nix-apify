@@ -1,0 +1,140 @@
+"""Deterministic plan: resolved actor input, limit, projected worst-case cost and a stable hash."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+
+from nix_apify.cost import projected_max
+from nix_apify.errors import EXIT_COST, EXIT_PRICING, EXIT_USAGE, HarnessError
+from nix_apify.profile import Lock, Profile, validate_against_lock
+
+PPE = "PAY_PER_EVENT"
+_HASH_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+@dataclass(frozen=True)
+class Plan:
+    slug: str
+    input: dict[str, Any]
+    canonical: str
+    plan_hash: str
+    limit: int
+    projected_usd: float
+    cap_usd: float
+
+
+def _parse_value(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+
+
+def _canonical(inp: dict[str, Any]) -> str:
+    return json.dumps(inp, sort_keys=True, separators=(",", ":"))
+
+
+def _positive_int(value: Any, source: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise HarnessError(EXIT_USAGE, f"limit ({source}) must be a positive integer")
+    return value
+
+
+def _resolve_limit(profile: Profile, lock: Lock, field: str, knobs: dict[str, Any]) -> int:
+    if "limit" in knobs:
+        return _positive_int(knobs["limit"], "knob")
+    if field in profile.input_defaults:
+        return _positive_int(profile.input_defaults[field], "profile default")
+    default = lock.input_schema.get("properties", {}).get(field, {}).get("default")
+    if default is not None:
+        return _positive_int(default, "schema default")
+    raise HarnessError(
+        EXIT_COST, f"{profile.slug}: no limit (knob, profile default or schema default); cannot project cost"
+    )
+
+
+def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knobs: list[str]) -> Plan:
+    if lock.pricing_model != PPE:
+        raise HarnessError(EXIT_PRICING, f"{profile.slug}: pricing model {lock.pricing_model!r} is not {PPE}")
+    validate_against_lock(profile, lock)
+
+    parsed: dict[str, Any] = {}
+    for name, raw in knobs.items():
+        if name not in declared_knobs:
+            raise HarnessError(EXIT_USAGE, f"unknown knob {name!r}; declared: {', '.join(declared_knobs)}")
+        if name not in profile.aliases:
+            raise HarnessError(EXIT_USAGE, f"knob {name!r} is not aliased by profile {profile.slug}")
+        parsed[name] = _parse_value(raw)
+
+    if "limit" not in profile.aliases:
+        raise HarnessError(EXIT_USAGE, f"{profile.slug}: profile has no limit alias")
+    limit_field = profile.aliases["limit"]
+
+    inp = dict(profile.input_defaults)
+    for name, value in parsed.items():
+        inp[profile.aliases[name]] = value
+    limit = _resolve_limit(profile, lock, limit_field, parsed)
+    inp[limit_field] = limit
+
+    errors = sorted(
+        jsonschema.Draft202012Validator(lock.input_schema).iter_errors(inp),
+        key=lambda e: list(e.absolute_path),
+    )
+    if errors:
+        e = errors[0]
+        where = ".".join(str(p) for p in e.absolute_path) or "<root>"
+        raise HarnessError(EXIT_USAGE, f"{profile.slug}: input {where}: {e.message[:200]}")
+
+    projected = projected_max(profile, lock, limit)
+    if projected > profile.cap_usd_per_run:
+        raise HarnessError(
+            EXIT_COST,
+            f"{profile.slug}: projected ${projected:.5f} exceeds cap ${profile.cap_usd_per_run:.2f} per run",
+        )
+    canonical = _canonical(inp)
+    digest = hashlib.sha256((profile.slug + lock.build_number + canonical).encode("utf-8")).hexdigest()
+    return Plan(profile.slug, inp, canonical, digest[:16], limit, projected, profile.cap_usd_per_run)
+
+
+def plan_path(state_root: Path, plan_hash: str) -> Path:
+    if not _HASH_RE.match(plan_hash):
+        raise HarnessError(EXIT_USAGE, "plan hash must be 16 hex characters")
+    return Path(state_root) / "plans" / f"{plan_hash}.json"
+
+
+def write_plan(state_root: Path, plan: Plan) -> Path:
+    path = plan_path(state_root, plan.plan_hash)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".plan-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(asdict(plan), f, sort_keys=True, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return path
+
+
+def load_plan(state_root: Path, plan_hash: str) -> Plan:
+    path = plan_path(state_root, plan_hash)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        plan = Plan(**raw)
+    except FileNotFoundError:
+        raise HarnessError(EXIT_USAGE, f"no plan {plan_hash}") from None
+    except (OSError, ValueError, TypeError):
+        raise HarnessError(EXIT_USAGE, f"plan {plan_hash} is unreadable or malformed") from None
+    if plan.plan_hash != plan_hash or plan.canonical != _canonical(plan.input):
+        raise HarnessError(EXIT_USAGE, f"plan {plan_hash} is inconsistent")
+    return plan
