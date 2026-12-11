@@ -61,6 +61,7 @@ from nix_apify.profile import (
     load_profile,
     validate_against_lock,
 )
+from nix_apify.transforms import iso_utc, month_key
 
 DEFAULT_DEADLINE_S = 3600
 POLL_PAUSE_S = 2.0
@@ -91,7 +92,7 @@ def utc_now() -> datetime:
 
 
 def ts(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso_utc(moment)
 
 
 # --- plan re-validation (R28) ------------------------------------------------------------
@@ -389,7 +390,7 @@ def settle_month(ledger: Ledger, api: ApifyApi, *, now: Callable[[], datetime] =
     recorded (never below the highest settled charge: `Ledger.settle`). A run the API shows as not
     terminal again (e.g. resurrected) gets a `settled` line with a null charge, so it counts at its cap.
     A terminal run with no charge figure, or one that is gone (HTTP 404), records nothing."""
-    month = now().strftime("%Y-%m")
+    month = month_key(now())
     checked = settled = 0
     for run_id, run in ledger.runs().items():
         if run["finished"] is None or not run["started"]["ts"].startswith(month):

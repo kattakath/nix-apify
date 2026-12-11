@@ -284,3 +284,37 @@ def test_run_context_sources_are_not_raw_paths():
 
     assert source_paths("@run.observed_at|iso8601") == []
     assert source_paths("coalesce(a, @run.id, @actor.slug)") == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("year", "text"),
+    [(1, "0001"), (999, "0999"), (1000, "1000"), (2026, "2026")],
+)
+def test_iso8601_zero_pads_the_year(year, text):
+    import re
+
+    out = TRANSFORMS["iso8601"](f"{text}-01-02T03:04:05Z")
+    assert out == f"{text}-01-02T03:04:05Z"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", out)
+    # epoch input goes through the same formatter
+    assert TRANSFORMS["iso8601"](datetime(year, 1, 2, 3, 4, 5, tzinfo=UTC).timestamp()) == out
+
+
+@pytest.mark.parametrize(("year", "text"), [(1, "0001"), (999, "0999"), (2026, "2026")])
+def test_relative_ago_zero_pads_the_year(year, text):
+    import re
+
+    out = TRANSFORMS["relative_ago"]("30 seconds ago", now=datetime(year, 1, 2, 3, 4, 35, tzinfo=UTC))
+    assert out == f"{text}-01-02T03:04:05Z"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", out)
+
+
+def test_no_year_via_strftime():
+    """glibc does not zero-pad %Y below year 1000 (macOS does), so output would differ by platform.
+    This guard is platform-independent: no source file may format a year through strftime."""
+    from pathlib import Path
+
+    import nix_apify
+
+    offenders = [p.name for p in Path(nix_apify.__file__).parent.glob("*.py") if "%Y" in p.read_text()]
+    assert offenders == []

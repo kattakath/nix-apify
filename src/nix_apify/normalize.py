@@ -7,7 +7,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,7 @@ from nix_apify.errors import EXIT_USAGE, HarnessError
 from nix_apify.filter import held, preflight
 from nix_apify.ledger import validate_run_id
 from nix_apify.profile import load_contract, load_profile
-from nix_apify.transforms import RunContext, TransformError, apply, delete_path
+from nix_apify.transforms import RunContext, TransformError, apply, delete_path, iso_utc
 
 
 @dataclass(frozen=True)
@@ -83,7 +83,7 @@ def canonical_ts(value: Any) -> str | None:
         return None
     if moment.tzinfo is None:
         return None
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso_utc(moment)
 
 
 def write_run_context(raw_path: Path, run: dict[str, Any]) -> Path:

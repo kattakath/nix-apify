@@ -90,10 +90,18 @@ def _bool(v: Any) -> bool:
     raise TransformError("bool: unrecognised value")
 
 
-def _fmt(dt: datetime) -> str:
+def iso_utc(dt: datetime) -> str:
+    """UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ` (naive input is read as UTC). Formatted explicitly: glibc's
+    strftime does not zero-pad the year below 1000, so a strftime year is platform-dependent."""
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    u = dt.astimezone(UTC)
+    return f"{u.year:04d}-{u.month:02d}-{u.day:02d}T{u.hour:02d}:{u.minute:02d}:{u.second:02d}Z"
+
+
+def month_key(dt: datetime) -> str:
+    """`YYYY-MM` of the moment as given (same zero-padding rule as `iso_utc`)."""
+    return f"{dt.year:04d}-{dt.month:02d}"
 
 
 def _iso8601(v: Any) -> str:
@@ -101,13 +109,13 @@ def _iso8601(v: Any) -> str:
         raise TransformError("iso8601: bool")
     if isinstance(v, int | float):
         try:
-            return _fmt(datetime.fromtimestamp(v, UTC))
+            return iso_utc(datetime.fromtimestamp(v, UTC))
         except (OverflowError, OSError, ValueError):
             raise TransformError("iso8601: bad epoch") from None
     if not isinstance(v, str):
         raise TransformError("iso8601: not a string")
     try:
-        return _fmt(datetime.fromisoformat(v.strip()))
+        return iso_utc(datetime.fromisoformat(v.strip()))
     except ValueError:
         raise TransformError("iso8601: unparseable") from None
 
@@ -133,13 +141,13 @@ def _relative_ago(v: Any, now: datetime | None = None) -> str:
     s = v.strip().lower()
     base = now
     if s == "yesterday":
-        return _fmt(base - timedelta(days=1))
+        return iso_utc(base - timedelta(days=1))
     m = _AGO.match(s)
     if not m:
         raise TransformError("relative_ago: unparseable")
     n = 1 if m.group(1) in ("a", "an") else int(m.group(1))
     try:
-        return _fmt(base - n * _UNITS[m.group(2)])
+        return iso_utc(base - n * _UNITS[m.group(2)])
     except (OverflowError, ValueError):
         raise TransformError("relative_ago: out of range") from None
 

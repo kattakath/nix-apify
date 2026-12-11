@@ -9,9 +9,11 @@ the Actor's `userTier` when that tier is listed for the event, else to the HIGHE
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
+
+from nix_apify.transforms import iso_utc
 
 PPE = "PAY_PER_EVENT"
 COMPUTE = "COMPUTE"  # a lock's pricing_model for the operator's OWN Actor, capped by memory x timeout
@@ -106,7 +108,7 @@ def current_pricing(actor: dict[str, Any], now: datetime) -> dict[str, Any] | No
     """The pricingInfo in force now: the latest `startedAt` <= now. None when none has started yet
     (a future-only price list is never read as current)."""
     infos = [p for p in actor.get("pricingInfos") or [] if isinstance(p, dict)]
-    stamp = now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = iso_utc(now)
 
     def started(p: dict[str, Any]) -> str:
         return str(p.get("startedAt") or "")

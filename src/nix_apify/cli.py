@@ -33,6 +33,7 @@ from nix_apify.runner import (
     utc_now,
 )
 from nix_apify.schema_errors import violations
+from nix_apify.transforms import month_key
 
 DEFAULT_PROG = "nix-apify"
 JSON_MONTHS = 12  # `ledger --json` shows the last 12 months; the text output shows all
@@ -376,7 +377,7 @@ def cmd_ledger(args: argparse.Namespace) -> int:
 
 def cmd_spend(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
-    month = args.month or utc_now().strftime("%Y-%m")
+    month = args.month or month_key(utc_now())
     if len(month) != 7 or month[4] != "-" or not (month[:4] + month[5:]).isdigit():
         raise HarnessError(EXIT_USAGE, "--month expects YYYY-MM")
     slugs = {k: round(v, 5) for k, v in sorted(_ledger(args, harness).spend(month).items())}

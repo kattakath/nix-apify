@@ -26,6 +26,7 @@ import jsonschema
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
 from nix_apify.pricing import COMPUTE, MAX, START_EVENTS
+from nix_apify.transforms import month_key
 
 RUN_ID_RE = re.compile(r"[A-Za-z0-9]{1,64}")
 TERMINAL = ("SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED")
@@ -267,7 +268,7 @@ class Ledger:
         return out
 
     def month_to_date(self, now: datetime) -> float:
-        month = now.strftime("%Y-%m")
+        month = month_key(now)
         return sum(usd for ts, _slug, usd in self._costs() if ts.startswith(month))
 
     def months(self) -> dict[str, float]:

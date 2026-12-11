@@ -22,6 +22,9 @@ All notable changes to nix-apify are recorded here. The format follows
 
 - `actor push-check` ran the tests with `python` from `PATH`, which the CLI's own wrapper shadows with an
   interpreter that has no pytest; it now uses `$NIX_APIFY_TEST_PYTHON` when set (mkConsumer sets it).
+- ISO-8601 output zero-pads years < 1000 on Linux (now matches macOS): one `iso_utc` helper formats
+  explicitly instead of `strftime("%Y")`, which glibc does not pad. An output change on Linux only; the
+  `iso8601` and `relative_ago` transforms, timestamps and month keys all use it.
 
 ### Notes
 
