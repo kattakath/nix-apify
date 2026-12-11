@@ -14,7 +14,7 @@ from typing import Any
 import jsonschema
 
 from nix_apify.errors import EXIT_USAGE, HarnessError
-from nix_apify.filter import preflight_filter
+from nix_apify.filter import check_hold, held, preflight_filter
 from nix_apify.ledger import validate_run_id
 from nix_apify.profile import load_contract, load_profile
 from nix_apify.transforms import RunContext, TransformError, apply, delete_path
@@ -144,6 +144,7 @@ def normalize(
     rejects_path = out_dir / "rejects" / profile.record / profile.slug / f"{run_id}.jsonl"
 
     flt = preflight_filter(harness)
+    check_hold(profile, harness)  # before any row is read or anything published
     try:
         jsonschema.Draft202012Validator.check_schema(contract)
     except jsonschema.SchemaError:
@@ -180,6 +181,9 @@ def normalize(
                 break
         if failed:
             reject(i, f"transform:{failed}", [], record)
+            continue
+        if held(record, harness):  # no safety metadata at all: rejected like a filter rule, filter not called
+            reject(i, "filter", [harness.require_rule], record)
             continue
         if flt:
             decision = flt(copy.deepcopy(record))  # raises HarnessError(7): nothing published

@@ -40,12 +40,31 @@
       }
     },
     "filter": {
+      "description": "A record filter (`entry`), a safety-metadata hold (`require_any` + `require_rule`), or both. The hold rejects a mapped record whose every listed field is null, \"\", [] or {}, before the filter runs, with reason `filter` and rules [require_rule].",
       "type": "object",
       "additionalProperties": false,
-      "required": ["entry"],
+      "anyOf": [{ "required": ["entry"] }, { "required": ["require_any"] }],
+      "dependentRequired": {
+        "require_any": ["require_rule"],
+        "require_rule": ["require_any"],
+        "python_path": ["entry"]
+      },
       "properties": {
         "entry": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$" },
-        "python_path": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "python_path": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "require_any": {
+          "description": "Record fields (keys of every profile's [map]); a row with none of them non-empty is held.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "require_rule": {
+          "description": "The rule id a held row's rejects line carries.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
       }
     }
   }

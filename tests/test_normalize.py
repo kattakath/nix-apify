@@ -36,6 +36,8 @@ class H:
     def __init__(self, tmp, entry=None, python_path=()):
         self.filter_entry = entry
         self.python_path = list(python_path)
+        self.require_any = []
+        self.require_rule = None
         self.tmp = tmp
 
 

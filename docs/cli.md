@@ -17,7 +17,7 @@ Do not edit. `nix-apify cli spec --format md --check <this file>` fails on drift
 | `profile` | add a profile from a live Actor, check it for drift, or validate it offline |
 | `profile add` | write a draft profile and its lock from <owner/name> |
 | `profile check` | compare locks with the live Actors (exit 5 on drift) |
-| `profile validate` | offline: profile + lock load and agree, aliases are declared knobs, the record contract exists and covers the map (exit 2, or 4/5, on the first invalid; every slug is reported) |
+| `profile validate` | offline: profile + lock load and agree, aliases are declared knobs, the record contract exists and covers the map, [filter] require_any names mapped fields (exit 2, or 4/5, on the first invalid; every slug is reported) |
 | `refresh` | plan, run, fetch and normalize in one step |
 | `run` | run a stored plan under the per-run and monthly caps (a filter that cannot load refuses even a free reuse, exit 7) |
 | `spend` | $ per profile for a month |

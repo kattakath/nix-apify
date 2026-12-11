@@ -17,7 +17,7 @@ from nix_apify import __version__, agents_md, clispec
 from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness, schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
-from nix_apify.filter import preflight_filter
+from nix_apify.filter import check_hold, preflight_filter
 from nix_apify.ledger import Ledger
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
@@ -105,7 +105,8 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     pv = pfs.add_parser(
         "validate",
         help="offline: profile + lock load and agree, aliases are declared knobs, the record contract "
-        "exists and covers the map (exit 2, or 4/5, on the first invalid; every slug is reported)",
+        "exists and covers the map, [filter] require_any names mapped fields (exit 2, or 4/5, on the "
+        "first invalid; every slug is reported)",
     )
     pv.add_argument("slugs", nargs="*", metavar="slug")
     pv.add_argument("--json", action="store_true")
@@ -353,7 +354,7 @@ def cmd_profile_validate(args: argparse.Namespace, harness: Harness) -> int:
     lines: list[str] = []
     for slug in slugs:
         try:
-            validate_profile(root, slug, harness.knobs)
+            check_hold(validate_profile(root, slug, harness.knobs), harness)
             lines.append(f"{slug}: ok")
         except HarnessError as e:
             msg = e.msg.removeprefix(f"{slug}: ")  # most messages already name the slug

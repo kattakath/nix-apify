@@ -15,3 +15,11 @@ def decide_tuple(row):
 
 def explode(row):
     raise RuntimeError("boom")
+
+
+SEEN: list = []  # ids of the rows `spy` was called with (tests clear it)
+
+
+def spy(row):
+    SEEN.append(row.get("id"))
+    return decide(row)

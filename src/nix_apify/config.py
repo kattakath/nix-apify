@@ -41,6 +41,13 @@ class Harness:
     knobs: list[str] = field(default_factory=list)
     filter_entry: str | None = None
     python_path: list[Path] = field(default_factory=list)
+    require_any: list[str] = field(default_factory=list)  # safety-metadata hold: record fields
+    require_rule: str | None = None  # the hold's rule id; set iff require_any is
+
+    def __post_init__(self) -> None:
+        # the schema's dependentRequired, again for library callers that build a Harness directly
+        if bool(self.require_any) != bool(self.require_rule):
+            raise HarnessError(EXIT_USAGE, "[filter] require_any and require_rule must be set together")
 
     def data_root(self) -> Path:
         return _env_root(self.data_env)
@@ -81,4 +88,6 @@ def load_harness(path: Path) -> Harness:
         knobs=list(raw["input"]["knobs"]),
         filter_entry=flt.get("entry"),
         python_path=[path.parent / p for p in flt.get("python_path", [])],
+        require_any=list(flt.get("require_any", [])),
+        require_rule=flt.get("require_rule"),
     )

@@ -1,4 +1,5 @@
-"""Consumer record-filter hook: `module:function`, fail closed (exit 7)."""
+"""Consumer record-filter hook: `module:function`, fail closed (exit 7); and the safety-metadata hold
+(`[filter] require_any`) that rejects a record before the filter sees it."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nix_apify.errors import EXIT_FILTER, HarnessError
+from nix_apify.errors import EXIT_FILTER, EXIT_USAGE, HarnessError
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,26 @@ def load_filter(entry: str, python_path: list[Path]) -> Callable[[dict], FilterD
             raise HarnessError(EXIT_FILTER, f"filter {entry!r} raised {type(e).__name__}") from None
 
     return call
+
+
+def _empty(value: Any) -> bool:
+    """Null, "", [] or {}; 0 and false are values."""
+    return value is None or (isinstance(value, str | list | dict) and len(value) == 0)
+
+
+def check_hold(profile: Any, harness: Any) -> None:
+    """Every `[filter] require_any` field must be a key of the profile's [map] (exit 2 naming it)."""
+    missing = [f for f in harness.require_any if f not in profile.map]
+    if missing:
+        raise HarnessError(
+            EXIT_USAGE,
+            f"{profile.slug}: [filter] require_any field(s) {missing} are not keys of the profile's [map]",
+        )
+
+
+def held(record: dict, harness: Any) -> bool:
+    """The safety-metadata hold: every `require_any` field of the mapped record is empty."""
+    return bool(harness.require_any) and all(_empty(record.get(f)) for f in harness.require_any)
 
 
 def preflight_filter(harness: Any) -> Callable[[dict], FilterDecision] | None:
