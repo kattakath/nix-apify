@@ -1,3 +1,3 @@
-{"widgetId": "wdg-001", "widgetName": "Blue gear widget", "link": "https://example.invalid/w/wdg-001", "lengthMinutes": 2.5, "addedAgo": "3 days ago", "isHD": true, "widgetTags": ["gears", "blue"], "trackingPixel": "https://example.invalid/px/1"}
-{"widgetId": "wdg-002", "widgetName": "Small sprocket", "link": "https://example.invalid/w/wdg-002", "lengthMinutes": "0.75", "addedAgo": "a day ago", "isHD": false, "widgetTags": ["sprockets"], "trackingPixel": "https://example.invalid/px/2"}
-{"widgetId": "wdg-003", "widgetName": "Gadget hub", "link": "https://example.invalid/w/wdg-003", "lengthMinutes": 10, "addedAgo": "2 weeks ago", "isHD": true, "widgetTags": []}
+{"widgetId": "wdg-001", "widgetName": "Blue gear widget", "href": "https://example.invalid/w/wdg-001", "lengthMinutes": 2.5, "addedAgo": "3 days ago", "isHD": true, "widgetTags": ["gears", "blue"], "trackingPixel": "https://example.invalid/px/1"}
+{"widgetId": "wdg-002", "widgetName": "Small sprocket", "href": "https://example.invalid/w/wdg-002", "lengthMinutes": "0.75", "addedAgo": "a day ago", "isHD": false, "widgetTags": ["sprockets"], "trackingPixel": "https://example.invalid/px/2"}
+{"widgetId": "wdg-003", "widgetName": "Gadget hub", "href": "https://example.invalid/w/wdg-003", "lengthMinutes": 10, "addedAgo": "2 weeks ago", "isHD": true, "widgetTags": []}

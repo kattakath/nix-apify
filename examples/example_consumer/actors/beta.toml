@@ -15,7 +15,7 @@ limit = "maxResults"
 [map]
 id          = "widgetId"
 title       = "widgetName"
-url         = "link"
+url         = "href"
 duration_s  = "lengthMinutes|minutes_to_s"
 uploaded_at = "addedAgo|relative_ago"
 hd          = "isHD|bool"

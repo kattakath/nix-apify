@@ -18,6 +18,6 @@
       "maxResults": { "type": "integer", "minimum": 1, "maximum": 100, "default": 10 }
     }
   },
-  "output_fields": ["widgetId", "widgetName", "link", "lengthMinutes", "addedAgo", "isHD", "widgetTags", "trackingPixel"],
+  "output_fields": ["widgetId", "widgetName", "href", "lengthMinutes", "addedAgo", "isHD", "widgetTags", "trackingPixel"],
   "locked_at": "2026-12-11T09:00:00Z"
 }

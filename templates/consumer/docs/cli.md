@@ -7,6 +7,8 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 
 | Command | Does |
 |---|---|
+| `actor` | producing Actors: generate their schemas from the record contract (offline) |
+| `actor gen-schemas` | write .actor/dataset_schema.json from the record contract named in actor.toml (deterministic; --check writes nothing and exits 1 listing drifted files) |
 | `claude-md` | write AGENTS.md from CLAUDE.md and the profile list (offline, one source) |
 | `cli` | this CLI described: the command and flag tree (offline) |
 | `cli spec` | every command, argument and exit code; md renders docs/cli.md |
@@ -42,6 +44,13 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 |---|---|---|---|
 | `--harness` | value | `harness.toml` | consumer harness.toml (default ./harness.toml) |
 | `--version` | flag |  | show program's version number and exit |
+
+### `actor gen-schemas`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `--check` | flag |  | exit 1 listing files that differ; write nothing |
+| `--root` | value | `.` | the Actor's root directory (default .) |
 
 ### `claude-md`
 

@@ -1,0 +1,116 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "title": "widget.v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "title",
+      "uploaded_at"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "title": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string",
+        "format": "uri"
+      },
+      "duration_s": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "price": {
+        "type": "number"
+      },
+      "uploaded_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "hd": {
+        "type": "boolean"
+      },
+      "tags": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "owner": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": [
+          "id",
+          "title",
+          "url",
+          "duration_s",
+          "price",
+          "uploaded_at",
+          "hd",
+          "tags",
+          "owner"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "id": {
+            "label": "id",
+            "format": "text"
+          },
+          "title": {
+            "label": "title",
+            "format": "text"
+          },
+          "url": {
+            "label": "url",
+            "format": "link"
+          },
+          "duration_s": {
+            "label": "duration_s",
+            "format": "number"
+          },
+          "price": {
+            "label": "price",
+            "format": "number"
+          },
+          "uploaded_at": {
+            "label": "uploaded_at",
+            "format": "date"
+          },
+          "hd": {
+            "label": "hd",
+            "format": "boolean"
+          },
+          "tags": {
+            "label": "tags",
+            "format": "array"
+          },
+          "owner": {
+            "label": "owner",
+            "format": "object"
+          }
+        }
+      }
+    }
+  }
+}

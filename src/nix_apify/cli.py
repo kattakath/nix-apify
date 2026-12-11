@@ -13,7 +13,7 @@ from typing import Any
 
 import jsonschema
 
-from nix_apify import __version__, agents_md, clispec
+from nix_apify import __version__, actor, agents_md, clispec
 from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness, schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
@@ -129,6 +129,17 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     cs = cls.add_parser("spec", help="every command, argument and exit code; md renders docs/cli.md")
     cs.add_argument("--format", choices=["jsonl", "md"], default="jsonl")
     cs.add_argument("--check", type=Path, metavar="FILE", help="exit 1 with a diff when FILE differs")
+    ac = sub.add_parser(
+        "actor", help="producing Actors: generate their schemas from the record contract (offline)"
+    )
+    acs = ac.add_subparsers(dest="actor_command", required=True)
+    ag = acs.add_parser(
+        "gen-schemas",
+        help="write .actor/dataset_schema.json from the record contract named in actor.toml "
+        "(deterministic; --check writes nothing and exits 1 listing drifted files)",
+    )
+    ag.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
+    ag.add_argument("--check", action="store_true", help="exit 1 listing files that differ; write nothing")
     cm = sub.add_parser(
         "claude-md", help="write AGENTS.md from CLAUDE.md and the profile list (offline, one source)"
     )
@@ -529,6 +540,15 @@ def cmd_cli(args: argparse.Namespace) -> int:
     return clispec.check_or_print(clispec.render(args.parser, args.format), args.check)
 
 
+def cmd_actor(args: argparse.Namespace) -> int:
+    drifted = actor.gen_schemas(args.root, args.check)
+    for path in drifted:
+        print(
+            f"{'drift' if args.check else 'written'}: {path}", file=sys.stderr if args.check else sys.stdout
+        )
+    return EXIT_FAILURE if args.check and drifted else EXIT_OK
+
+
 def cmd_claude_md(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     code, path, written = agents_md.write_or_check(args.harness.parent, harness.cli, args.check)
@@ -555,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
             "profile": cmd_profile,
             "validate": cmd_validate,
             "cli": cmd_cli,
+            "actor": cmd_actor,
             "claude-md": cmd_claude_md,
         }.get(command or "")
         if handler:

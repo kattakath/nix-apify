@@ -110,6 +110,7 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify ledger [reconcile\|resolve]` | offline / read-only | month totals, open runs; close or resolve them, and settle this month's charges |
 | `nix-apify spend [--month YYYY-MM]` | offline | dollars per profile for a month |
 | `nix-apify cli spec [--format md]` | offline | this command tree; `md` renders `docs/cli.md` |
+| `nix-apify actor gen-schemas [--root PATH] [--check]` | offline | write an Actor's `.actor/dataset_schema.json` from its record contract (`actor.toml [contract] name`); `--check` exits 1 listing drifted files and writes nothing |
 | `nix-apify claude-md [--check]` | offline | write a consumer's `AGENTS.md` from its `CLAUDE.md` + profiles |
 
 In a consumer, the CLI carries the consumer's name (`harness.toml [consumer].cli`). Every command,

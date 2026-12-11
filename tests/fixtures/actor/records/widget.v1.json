@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/widget.v1.json",
+  "title": "widget.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "uploaded_at"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "title": {"type": "string"},
+    "url": {"type": "string", "format": "uri"},
+    "duration_s": {"type": "integer", "minimum": 0},
+    "price": {"type": "number"},
+    "uploaded_at": {"type": "string", "format": "date-time"},
+    "hd": {"type": "boolean"},
+    "tags": {"type": "array", "items": {"type": "string"}},
+    "owner": {
+      "type": "object",
+      "properties": {"name": {"type": "string"}, "verified": {"type": "boolean"}}
+    }
+  }
+}
