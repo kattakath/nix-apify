@@ -68,6 +68,7 @@ def _run_body(status="SUCCEEDED", usage=0.0123):
             "status": status,
             "defaultDatasetId": DATASET,
             "usageTotalUsd": usage,
+            "chargedEventCounts": {},
         }
     }
 
@@ -128,8 +129,12 @@ def _started(run_id="oldRun1", plan_hash="0" * 16, projected=0.17, ts="2026-12-0
     }
 
 
-def _finished(run_id="oldRun1", status="SUCCEEDED", charged=0.1, ds="oldDs1", ts="2026-12-02T00:01:00Z"):
-    return {
+def _finished(
+    run_id="oldRun1", status="SUCCEEDED", charged=0.1, ds="oldDs1", ts="2026-12-02T00:01:00Z", counts=()
+):
+    """counts: the recorded charged_event_counts (default {}); None writes a legacy line without it."""
+    counts = {} if counts == () else counts
+    line = {
         "event": "finished",
         "ts": ts,
         "run_id": run_id,
@@ -137,6 +142,7 @@ def _finished(run_id="oldRun1", status="SUCCEEDED", charged=0.1, ds="oldDs1", ts
         "charged_usd": charged,
         "dataset_id": ds,
     }
+    return line if counts is None else {**line, "charged_event_counts": counts}
 
 
 def _go(plan, profile, lock, harness, api, ledger, **kw):
@@ -878,19 +884,127 @@ def test_settle_polls_are_injectable(plan, profile, lock, harness, api, ledger, 
     assert len(stub_api.calls("GET", RUN_PATH)) == 2
 
 
-def test_zero_charge_with_no_counted_events_is_settled(ledger):
-    ledger.append(_started("z1"))
-    ledger.append({**_finished("z1", charged=0.0), "charged_event_counts": {}})
-    assert ledger.month_to_date(NOW) == 0
-    ledger.append(_started("z2"))
-    ledger.append({**_finished("z2", charged=0.0), "charged_event_counts": {"widget-result": 0}})
-    assert ledger.month_to_date(NOW) == 0
+PRICES = {"start_fee_usd": 0.00005, "event_prices": {"widget-result": 0.002, "widget-detail": 0.004}}
+
+
+def _priced(run_id, **prices):
+    return {**_started(run_id), **(prices or PRICES)}
+
+
+def test_zero_with_no_counted_events_is_unsettled_when_a_start_fee_applies(ledger):
+    # I1: $0 + {} is below the floor whenever the run had a start fee
+    ledger.append(_priced("z1"))
+    ledger.append(_finished("z1", charged=0.0, counts={}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+    ledger.append(_priced("z2", start_fee_usd=0.0, event_prices={"widget-result": 0.002}))
+    ledger.append(_finished("z2", charged=0.0, counts={"widget-result": 0}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)  # no fee, nothing counted: $0 is settled
+
+
+def test_legacy_line_without_prices_trusts_only_a_nonzero_charge(ledger):
+    ledger.append(_started("l1"))
+    ledger.append(_finished("l1", charged=0.0, counts={}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+    ledger.append(_started("l2"))
+    ledger.append(_finished("l2", charged=0.03, counts={"widget-result": 40}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5 + 0.03)
+
+
+def test_legacy_line_falls_back_to_the_current_lock_prices(ledger):
+    priced = Ledger(ledger.path, lock_prices=lambda slug: (0.00005, {"widget-result": 0.002}))
+    ledger.append(_started("l2"))
+    ledger.append(_finished("l2", charged=0.03, counts={"widget-result": 40}))  # floor $0.08005
+    assert priced.month_to_date(NOW) == pytest.approx(0.5)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.03)  # no lock to read: the legacy rule
+
+
+@pytest.mark.parametrize(
+    ("charged", "counts", "mtd"),
+    [
+        (0.03, {"widget-result": 40}, 0.5),  # counts imply $0.08005: the figure is preliminary
+        (0.08005, {"widget-result": 40}, 0.08005),  # covers its own counts: settled
+        (0.1, {"widget-result": 40, "unpriced-event": 9}, 0.1),  # an event without a price adds 0
+        (0.1, None, 0.5),  # no counts recorded: not settled
+    ],
+)
+def test_a_charge_is_settled_only_when_it_covers_its_counts(ledger, charged, counts, mtd):
+    ledger.append(_priced("f1"))
+    ledger.append(_finished("f1", charged=charged, counts=counts))
+    assert ledger.month_to_date(NOW) == pytest.approx(mtd)
+
+
+def test_unreadable_counts_are_not_recorded_so_the_run_counts_at_cap(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api)
+    _replies(stub_api, _charged(0.08, {"widget-result": "5"}))
+    res = _go(plan, profile, lock, harness, api, ledger)
+    fin = [e for e in ledger.entries() if e["event"] == "finished"][0]
+    assert "charged_event_counts" not in fin and res.unsettled is True
+    assert len(stub_api.calls("GET", RUN_PATH)) == 1 + 1 + 3
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
+
+
+def test_started_line_records_the_projection_prices(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api)
+    res = _go(plan, profile, lock, harness, api, ledger)
+    for kind in ("starting", "started"):
+        line = [e for e in ledger.entries() if e["event"] == kind][0]
+        assert line["start_fee_usd"] == lock.start_fee_usd and line["event_prices"] == lock.events
+    assert res.unsettled is False
+
+
+def test_post_terminal_poll_catches_a_nonzero_preliminary_figure(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api)
+    low = _charged(0.03, {"widget-result": 40})
+    _replies(stub_api, low, low, _charged(0.08005, {"widget-result": 40}))
+    res = _go(plan, profile, lock, harness, api, ledger)
+    assert res.charged_usd == pytest.approx(0.08005) and res.unsettled is False
+    assert ledger.month_to_date(NOW) == pytest.approx(0.08005)
+
+
+def test_reuse_reports_unsettled(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api)
+    _replies(stub_api, _charged(0, {"widget-result": 10}))
+    assert _go(plan, profile, lock, harness, api, ledger).unsettled is True
+    again = _go(plan, profile, lock, harness, api, ledger)
+    assert again.reused and again.unsettled is True
+
+
+def test_mtd_keeps_the_highest_settled_charge(ledger):
+    # I2: two reconciles race; the one that read earlier lands last with a lower figure
+    ledger.append(_priced("m1"))
+    ledger.append(_finished("m1", charged=0.0, counts={"widget-result": 10}))
+    settled = {"event": "settled", "ts": "2026-12-03T00:00:00Z", "run_id": "m1",
+               "charged_event_counts": {"widget-result": 10}}  # fmt: skip
+    assert ledger.settle({**settled, "charged_usd": 0.30})
+    assert not ledger.settle({**settled, "charged_usd": 0.10})  # stale and lower: not appended
+    assert [e["charged_usd"] for e in ledger.entries() if e["event"] == "settled"] == [0.30]
+    assert ledger.month_to_date(NOW) == pytest.approx(0.30)
+    ledger.append({**settled, "charged_usd": 0.10})  # had it landed anyway, the max still wins
+    assert ledger.month_to_date(NOW) == pytest.approx(0.30)
+
+
+def test_reconcile_marks_a_live_run_that_is_running_again(ledger, api, stub_api):
+    # M2: a closed run the API shows as not terminal (e.g. resurrected) counts at its cap again
+    ledger.append(_priced(RUN_ID))
+    ledger.append(_finished(RUN_ID, charged=0.1, counts={"widget-result": 10}))
+    _replies(stub_api, _run_body("RUNNING", 0.1))
+    _closed, rep = _reconcile_all(ledger, api)
+    settled = [e for e in ledger.entries() if e["event"] == "settled"]
+    assert len(settled) == 1 and settled[0]["charged_usd"] is None
+    assert rep.settled == 1 and rep.unsettled == 1
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+    _closed, rep = _reconcile_all(ledger, api)
+    assert rep.settled == 0 and len([e for e in ledger.entries() if e["event"] == "settled"]) == 1
 
 
 def test_legacy_zero_finished_counts_cap_until_settled(ledger, api, stub_api):
-    # (e) a line written before counts were recorded: $0 is not trusted
+    # (e) a line written before counts were recorded: its charge is not trusted
     ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
-    ledger.append(_finished(RUN_ID, charged=0.0))
+    ledger.append(_finished(RUN_ID, charged=0.0, counts=None))
     assert ledger.month_to_date(NOW) == pytest.approx(0.5)
     assert ledger.spend("2026-12") == {"widget-finder": pytest.approx(0.5)}
     _replies(stub_api, _charged(0.03, {"widget-result": 3}))
@@ -913,7 +1027,7 @@ def test_settled_line_obeys_the_unsettled_rule(ledger):
         {"event": "settled", "ts": "2026-12-04T00:00:00Z", "run_id": "u1", "charged_usd": 0.04,
          "charged_event_counts": {"widget-result": 4}}
     )  # fmt: skip
-    assert ledger.month_to_date(NOW) == pytest.approx(0.04)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.2)  # settled again: the highest settled charge
 
 
 def test_settled_without_a_started_line_is_corruption(ledger):
@@ -1076,17 +1190,17 @@ def test_summaries_flag_an_unsettled_charge(consumer, stub_api, monkeypatch, cap
     h = ["--harness", str(consumer)]
     plan_hash = _plan_hash(consumer, capsys)
     assert cli.main([*h, "run", "--plan-hash", plan_hash]) == 0
-    assert "charged_usd: unsettled (counted at cap 0.5)" in capsys.readouterr().out
+    assert "charged_usd: unsettled (counted at cap 0.50000)" in capsys.readouterr().out
     assert cli.main([*h, "run", "--plan-hash", plan_hash, "--json"]) == 0  # the reuse reports it too
     summary = json.loads(capsys.readouterr().out)
     assert summary["charged_usd"] is None and summary["unsettled"] is True
     assert cli.main([*h, "fetch", RUN_ID]) == 0
-    assert "charged_usd: unsettled (counted at cap 0.5)" in capsys.readouterr().out
+    assert "charged_usd: unsettled (counted at cap 0.50000)" in capsys.readouterr().out
     assert cli.main([*h, "fetch", RUN_ID, "--json"]) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["charged_usd"] is None and summary["unsettled"] is True
     assert cli.main([*h, "refresh", "widget-finder", "--in", "limit=10"]) == 0
-    assert "charged: unsettled (counted at cap 0.5)" in capsys.readouterr().out
+    assert "charged: unsettled (counted at cap 0.50000)" in capsys.readouterr().out
     assert cli.main([*h, "refresh", "widget-finder", "--in", "limit=10", "--json"]) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["charged_usd"] is None and summary["unsettled"] is True

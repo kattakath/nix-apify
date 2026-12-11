@@ -30,7 +30,7 @@ from nix_apify.errors import (
     HarnessError,
 )
 from nix_apify.filter import preflight
-from nix_apify.ledger import TERMINAL, Ledger, charge_unsettled, line_unsettled, validate_run_id
+from nix_apify.ledger import TERMINAL, Ledger, Prices, charge_unsettled, validate_run_id
 from nix_apify.normalize import NormalizeResult, canonical_ts, normalize_run, write_run_context
 from nix_apify.plan import Plan, check_cap, check_minimal_cap, make_plan, plan_hash_of, write_plan
 from nix_apify.pricing import (
@@ -56,6 +56,7 @@ class RunResult:
     status: str
     charged_usd: float | None
     reused: bool = False
+    unsettled: bool = False  # the recorded charge is not settled yet: it counts at the per-run cap
 
 
 @dataclass(frozen=True)
@@ -135,37 +136,44 @@ def _usd(value: Any) -> float | None:
 MAX_COUNTED_EVENTS = 256
 
 
-def _event_counts(run: dict[str, Any]) -> dict[str, float]:
-    """The run's chargedEventCounts, keeping only readable entries (a name and a count >= 0)."""
+def _event_counts(run: dict[str, Any]) -> dict[str, Any] | None:
+    """The run's chargedEventCounts, or None when it is missing, not an object, too large to record, or
+    ANY entry is unreadable (a name and a finite count >= 0): partial counts would understate the floor."""
     raw = run.get("chargedEventCounts")
-    out: dict[str, float] = {}
-    if not isinstance(raw, dict):
-        return out
+    if not isinstance(raw, dict) or len(raw) > MAX_COUNTED_EVENTS:
+        return None
     for name, count in raw.items():
-        usd = _usd(count)  # the same "a JSON number, not a bool" reading
-        if isinstance(name, str) and 0 < len(name) <= 256 and usd is not None and 0 <= usd < float("inf"):
-            out[name] = count
-            if len(out) == MAX_COUNTED_EVENTS:
-                break
-    return out
+        n = _usd(count)  # the same "a JSON number, not a bool" reading
+        if not (isinstance(name, str) and 0 < len(name) <= 256 and n is not None and 0 <= n < float("inf")):
+            return None
+    return dict(raw)
 
 
-def _charge(run: dict[str, Any]) -> tuple[float | None, dict[str, float]]:
+def _charge(run: dict[str, Any]) -> tuple[float | None, dict[str, Any] | None]:
     return _usd(run.get("usageTotalUsd")), _event_counts(run)
+
+
+def _with_counts(entry: dict[str, Any], counts: dict[str, Any] | None) -> dict[str, Any]:
+    """Unreadable counts are left out, never recorded as `{}`: the line then stays unsettled."""
+    return entry if counts is None else {**entry, "charged_event_counts": counts}
 
 
 def _finished_entry(run: dict[str, Any], run_id: str, now: datetime) -> dict[str, Any]:
     dataset = run.get("defaultDatasetId")
     charged, counts = _charge(run)
-    return {
+    entry = {
         "event": "finished",
         "ts": ts(now),
         "run_id": run_id,
         "status": run["status"],
         "charged_usd": charged,
         "dataset_id": dataset if isinstance(dataset, str) and dataset else None,
-        "charged_event_counts": counts,
     }
+    return _with_counts(entry, counts)
+
+
+def _lock_prices(lock: Lock) -> Prices:
+    return float(lock.start_fee_usd), {k: float(v) for k, v in lock.events.items()}
 
 
 def _settled(
@@ -175,13 +183,15 @@ def _settled(
     sleep: Callable[[float], None],
     settle_s: float | None,
     polls: int = SETTLE_POLLS,
+    prices: Prices | None = None,
 ) -> dict[str, Any]:
     """Re-read a terminal run after the settle delay: its first usage figure may be preliminary. While
-    the charge is still unsettled ($0 with charged events, or none), poll up to `polls` more times."""
+    the charge is still unsettled (the ledger's one rule, at the run's projection prices), poll up to
+    `polls` more times."""
     delay = SETTLE_S if settle_s is None else settle_s
     current = first
     for attempt in range(1 + max(0, polls)):
-        if attempt and not charge_unsettled(*_charge(current)):
+        if attempt and not charge_unsettled(*_charge(current), prices):
             break
         sleep(delay)
         again = api.get_run(run_id, wait_s=0)
@@ -220,7 +230,14 @@ def run(
     def reuse() -> RunResult | None:
         hit = None if fresh else ledger.find_succeeded(plan.plan_hash)
         if hit:
-            return RunResult(hit["run_id"], hit["dataset_id"], "SUCCEEDED", hit["charged_usd"], reused=True)
+            return RunResult(
+                hit["run_id"],
+                hit["dataset_id"],
+                "SUCCEEDED",
+                hit["charged_usd"],
+                reused=True,
+                unsettled=hit["unsettled"],
+            )
         return None
 
     # R27: a free reuse is never refused by a full month
@@ -240,6 +257,8 @@ def run(
                 f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f})",
             )
         check_live_prices(api, profile, lock, now())
+        fee, event_prices = prices = _lock_prices(lock)
+        projected = {"start_fee_usd": fee, "event_prices": event_prices}  # the settled floor (ledger)
         intent_id = uuid.uuid4().hex
         ledger.append(  # write-ahead: a lost response or a crash still counts the run (R30)
             {
@@ -251,6 +270,7 @@ def run(
                 "build": lock.build_number,
                 "projected_usd": plan.projected_usd,
                 "cap_usd": plan.cap_usd,
+                **projected,
             }
         )
         try:
@@ -275,6 +295,7 @@ def run(
                     "build": lock.build_number,
                     "projected_usd": plan.projected_usd,
                     "cap_usd": plan.cap_usd,
+                    **projected,
                 }
             )
         except HarnessError:
@@ -292,10 +313,13 @@ def run(
         sleep(POLL_PAUSE_S)
 
     # still unsettled after the polls: `finished` is written anyway and counts at the cap until reconcile
-    current = _settled(api, run_id, current, sleep, settle_s, settle_polls)
+    current = _settled(api, run_id, current, sleep, settle_s, settle_polls, prices)
     entry = _finished_entry(current, run_id, now())
     ledger.close(entry)
-    result = RunResult(run_id, entry["dataset_id"], entry["status"], entry["charged_usd"])
+    _charged, unsettled, _cap = ledger.charge_status(run_id)
+    result = RunResult(
+        run_id, entry["dataset_id"], entry["status"], entry["charged_usd"], unsettled=unsettled
+    )
     if result.status != "SUCCEEDED":
         raise HarnessError(EXIT_UPSTREAM, f"run {run_id} ended {result.status}")
     return result
@@ -312,12 +336,13 @@ def reconcile(
 ) -> list[str]:
     """Append `finished` lines for open runs that are terminal by now. Returns the run ids closed."""
     closed: list[str] = []
-    for started in ledger.open_runs():
-        run_id = started["run_id"]
+    for run_id, run in ledger.runs().items():
+        if run["finished"] is not None:
+            continue
         current = api.get_run(run_id, wait_s=0)
         if current.get("status") not in TERMINAL:
             continue
-        current = _settled(api, run_id, current, sleep, settle_s, settle_polls)
+        current = _settled(api, run_id, current, sleep, settle_s, settle_polls, ledger.prices_of(run))
         if ledger.close(_finished_entry(current, run_id, now())):
             closed.append(run_id)
     return closed
@@ -333,7 +358,9 @@ class SettleReport:
 def settle_month(ledger: Ledger, api: ApifyApi, *, now: Callable[[], datetime] = utc_now) -> SettleReport:
     """Re-read every CLOSED run whose `started` line is in the current UTC month (one GET each, no
     other month) and append a `settled` line when the live charge or counts differ from the latest
-    recorded. A live run with no charge figure, no longer terminal, or gone (HTTP 404) records nothing."""
+    recorded (never below the highest settled charge: `Ledger.settle`). A run the API shows as not
+    terminal again (e.g. resurrected) gets a `settled` line with a null charge, so it counts at its cap.
+    A terminal run with no charge figure, or one that is gone (HTTP 404), records nothing."""
     month = now().strftime("%Y-%m")
     checked = settled = 0
     for run_id, run in ledger.runs().items():
@@ -347,22 +374,18 @@ def settle_month(ledger: Ledger, api: ApifyApi, *, now: Callable[[], datetime] =
                 continue
             raise  # auth, 5xx, network: the operator must see it
         charged, counts = _charge(current)
-        if current.get("status") not in TERMINAL or charged is None:
+        if current.get("status") not in TERMINAL:
+            charged = None  # running again: whatever it shows now is not final
+        elif charged is None:
             continue
-        entry = {
-            "event": "settled",
-            "ts": ts(now()),
-            "run_id": run_id,
-            "charged_usd": charged,
-            "charged_event_counts": counts,
-        }
-        settled += ledger.settle(entry)
+        entry = {"event": "settled", "ts": ts(now()), "run_id": run_id, "charged_usd": charged}
+        settled += ledger.settle(_with_counts(entry, counts))
     unsettled = sum(
         1
         for run in ledger.runs().values()
         if run["finished"] is not None
         and run["started"]["ts"].startswith(month)
-        and line_unsettled(Ledger.charge_line(run))
+        and ledger.settled_charge(run) is None
     )
     return SettleReport(checked, settled, unsettled)
 
@@ -436,6 +459,7 @@ def resolve_intent(
                 "build": start["build"],
                 "projected_usd": start["projected_usd"],
                 "cap_usd": start["cap_usd"],
+                **{k: start[k] for k in ("start_fee_usd", "event_prices") if k in start},
             }
         )
 
@@ -464,7 +488,7 @@ def fetch(
         status = current.get("status")
         if status not in TERMINAL:
             raise HarnessError(EXIT_FAILURE, f"run {run_id} is still {status}; fetch it when it has ended")
-        current = _settled(api, run_id, current, sleep, settle_s, settle_polls)
+        current = _settled(api, run_id, current, sleep, settle_s, settle_polls, ledger.prices_of(entry))
         fin = _finished_entry(current, run_id, now())
         ledger.close(fin)
     if fin["status"] != "SUCCEEDED":

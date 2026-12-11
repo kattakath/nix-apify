@@ -21,8 +21,8 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   `maxTotalChargeUsd`. The projected worst case must fit that cap, **and** the month-to-date total
   plus the full per-run cap must fit `harness.toml [budget] monthly_usd`, or the run is refused
   (exit 3) before any spend. A run counts at its cap until its actual charge is known and settled:
-  a charge of $0 while the run reports charged events is not settled yet, and `ledger reconcile`
-  re-reads this month's runs to record the charge once it lands.
+  a charge below the start fee plus its own charged events at the locked prices is preliminary, and
+  `ledger reconcile` re-reads this month's runs to record the charge once it lands.
 - **Pay-per-event only.** Any other pricing model, or platform usage billed to the user, is refused
   (exit 4). A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
   schemas, prices and minimum charge cap; `profile check` reports drift (exit 5), and every paid run

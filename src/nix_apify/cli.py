@@ -18,7 +18,7 @@ from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness, schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
 from nix_apify.filter import check_hold, preflight, preflight_filter
-from nix_apify.ledger import Ledger
+from nix_apify.ledger import Ledger, Prices
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile, profile_slugs, validate_profile
@@ -153,8 +153,22 @@ def _api(harness: Harness) -> ApifyApi:
     return ApifyApi(token, api_base_from_env(os.environ))
 
 
-def _ledger(harness: Harness) -> Ledger:
-    return Ledger(harness.state_root() / "ledger.jsonl")
+def _ledger(args: argparse.Namespace, harness: Harness) -> Ledger:
+    """The ledger, with today's locks as the price fallback for run lines written before the
+    projection prices were recorded on them (an unreadable lock: none, so only $0 is unsettled)."""
+    actors = args.harness.parent / "actors"
+    cache: dict[str, Prices | None] = {}
+
+    def lock_prices(slug: str) -> Prices | None:
+        if slug not in cache:
+            try:
+                lock = load_lock(actors / f"{_slug(slug)}.lock.json")
+                cache[slug] = (float(lock.start_fee_usd), {k: float(v) for k, v in lock.events.items()})
+            except HarnessError:
+                cache[slug] = None
+        return cache[slug]
+
+    return Ledger(harness.state_root() / "ledger.jsonl", lock_prices=lock_prices)
 
 
 def _emit(args: argparse.Namespace, summary: dict, lines: list[str]) -> int:
@@ -174,7 +188,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     profile = load_profile(actors / f"{_slug(stored.slug)}.toml")
     lock = load_lock(actors / f"{stored.slug}.lock.json")
     plan = revalidate_plan(stored, profile, lock)
-    ledger = _ledger(harness)
+    ledger = _ledger(args, harness)
     res = run(plan, profile, lock, harness, api, ledger, fresh=args.fresh)
     charged, unsettled, shown = _charge(ledger, res.run_id)
     summary = {
@@ -194,14 +208,14 @@ def _charge(ledger: Ledger, run_id: str) -> tuple[float | None, bool, str]:
     figure: it is null in --json and counts at the per-run cap until `ledger reconcile` settles it."""
     charged, unsettled, cap = ledger.charge_status(run_id)
     if unsettled:
-        return None, True, f"unsettled (counted at cap {cap:g})"
+        return None, True, f"unsettled (counted at cap {cap:.5f})"
     return charged, False, str(charged)
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     api = _api(harness)
-    ledger = _ledger(harness)
+    ledger = _ledger(args, harness)
     res = fetch(args.run_id, harness, api, ledger)
     charged, unsettled, shown = _charge(ledger, res.run_id)
     summary = {
@@ -219,7 +233,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     knobs = _knobs(args.knobs)
     slug = _slug(args.slug)
     api = _api(harness)
-    ledger = _ledger(harness)
+    ledger = _ledger(args, harness)
     out = refresh(slug, knobs, harness, args.harness, api, ledger, fresh=args.fresh)
     n = out.normalized
     charged, unsettled, shown = _charge(ledger, out.run.run_id)
@@ -250,7 +264,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
 
 def cmd_ledger(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
-    ledger = _ledger(harness)
+    ledger = _ledger(args, harness)
     closed: list[str] = []
     if args.action != "resolve" and (args.intent_id or args.run_id or args.no_run):
         raise HarnessError(EXIT_USAGE, "an intent id, --run-id and --no-run belong to `ledger resolve`")
@@ -301,7 +315,7 @@ def cmd_spend(args: argparse.Namespace) -> int:
     month = args.month or utc_now().strftime("%Y-%m")
     if len(month) != 7 or month[4] != "-" or not (month[:4] + month[5:]).isdigit():
         raise HarnessError(EXIT_USAGE, "--month expects YYYY-MM")
-    slugs = {k: round(v, 5) for k, v in sorted(_ledger(harness).spend(month).items())}
+    slugs = {k: round(v, 5) for k, v in sorted(_ledger(args, harness).spend(month).items())}
     # --json: the dearest slugs that fit the 1 KB budget; the rest summed outside the map, since
     # `other` is itself a legal slug (T6 M8)
     shown = _small(dict(sorted(slugs.items(), key=lambda kv: (-kv[1], kv[0]))))

@@ -9,8 +9,20 @@
     "intent_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "slug": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "plan_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "start_fee_usd": {
+      "description": "The start fee the run was projected with (from the lock). Absent on lines written before it was recorded.",
+      "type": "number",
+      "minimum": 0
+    },
+    "event_prices": {
+      "description": "The per-event prices the run was projected with (from the lock). With start_fee_usd, the floor a settled charge must cover.",
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "additionalProperties": { "type": "number", "minimum": 0 }
+    },
     "charged_event_counts": {
-      "description": "The run's chargedEventCounts: event name -> times charged. $0 with any count > 0 is an unsettled charge.",
+      "description": "The run's chargedEventCounts: event name -> times charged. Absent when the run object had none or any entry was unreadable; a charge without counts, or below start fee + count x price, is unsettled.",
       "type": "object",
       "maxProperties": 256,
       "propertyNames": { "type": "string", "minLength": 1, "maxLength": 256 },
@@ -31,7 +43,9 @@
         "plan_hash": { "$ref": "#/$defs/plan_hash" },
         "build": { "type": "string", "minLength": 1 },
         "projected_usd": { "type": "number", "minimum": 0 },
-        "cap_usd": { "type": "number", "minimum": 0 }
+        "cap_usd": { "type": "number", "minimum": 0 },
+        "start_fee_usd": { "$ref": "#/$defs/start_fee_usd" },
+        "event_prices": { "$ref": "#/$defs/event_prices" }
       }
     },
     {
@@ -59,7 +73,9 @@
         "run_id": { "$ref": "#/$defs/run_id" },
         "build": { "type": "string", "minLength": 1 },
         "projected_usd": { "type": "number", "minimum": 0 },
-        "cap_usd": { "type": "number", "minimum": 0 }
+        "cap_usd": { "type": "number", "minimum": 0 },
+        "start_fee_usd": { "$ref": "#/$defs/start_fee_usd" },
+        "event_prices": { "$ref": "#/$defs/event_prices" }
       }
     },
     {
@@ -81,7 +97,7 @@
       "description": "A later re-read of a finished run's charge (`ledger reconcile`). The latest one overrides the finished charge; the unsettled rule still applies to it.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["event", "ts", "run_id", "charged_usd", "charged_event_counts"],
+      "required": ["event", "ts", "run_id", "charged_usd"],
       "properties": {
         "event": { "const": "settled" },
         "ts": { "$ref": "#/$defs/ts" },

@@ -1,10 +1,11 @@
 """Append-only run ledger ($STATE/ledger.jsonl) with an flock that serialises the cap check.
 
-A `starting`/`started` line carries the per-run cap (the server-enforced `maxTotalChargeUsd`) and the
-projection; a `finished` line fills in the actual and the run's charged event counts, and a later
-`settled` line (from `ledger reconcile`) overrides that charge. Until a run's latest charge is SETTLED
-it counts at its CAP, the only enforced worst case (R39). Nothing is ever rewritten. Month = UTC month
-of the `started` line.
+A `starting`/`started` line carries the per-run cap (the server-enforced `maxTotalChargeUsd`), the
+projection and the prices it was projected with; a `finished` line fills in the actual and the run's
+charged event counts, and later `settled` lines (from `ledger reconcile`) re-read that charge. Until a
+run's latest charge is SETTLED (it covers its own counts at those prices: `charge_unsettled`) it counts
+at its CAP, the only enforced worst case (R39); once settled it counts at its HIGHEST settled figure.
+Nothing is ever rewritten. Month = UTC month of the `started` line.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import fcntl
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -23,26 +24,36 @@ import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
+from nix_apify.pricing import START_EVENTS
 
 RUN_ID_RE = re.compile(r"[A-Za-z0-9]{1,64}")
 TERMINAL = ("SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED")
 
 
-def charge_unsettled(charged: Any, counts: Any) -> bool:
-    """A charge figure that cannot be trusted yet: none at all, or $0 while events were charged, or $0
-    with no counts recorded (a line written before counts were kept). `counts` None = not recorded."""
-    if charged is None:
-        return True
-    if charged != 0:
-        return False
-    if not isinstance(counts, dict):
-        return True
-    return any(isinstance(v, int | float) and not isinstance(v, bool) and v > 0 for v in counts.values())
+Prices = tuple[float, dict[str, float]]  # (start fee, event -> price) the run was projected with
+SETTLE_EPSILON = 1e-9
 
 
-def line_unsettled(line: dict[str, Any]) -> bool:
-    """The rule above for a `finished` or `settled` ledger line."""
-    return charge_unsettled(line["charged_usd"], line.get("charged_event_counts"))
+def charge_floor(counts: dict[str, Any], prices: Prices) -> float:
+    """What the counted events cost at the projection prices: the start fee + count x price per priced
+    event (an unpriced event adds 0; a start event is already the start fee)."""
+    fee, events = prices
+    return fee + sum(
+        float(n) * float(events[name])
+        for name, n in counts.items()
+        if name in events and name not in START_EVENTS
+    )
+
+
+def charge_unsettled(charged: Any, counts: Any, prices: Prices | None) -> bool:
+    """THE settled rule (month-to-date, the post-run polls, reconcile, summaries). A charge is unsettled
+    when there is no figure, no readable counts, or the figure does not cover its own counts at the
+    projection prices. Without prices (a legacy line and no lock to read) only a $0 figure is unsettled."""
+    if charged is None or not isinstance(counts, dict):
+        return True
+    if prices is None:
+        return charged == 0
+    return float(charged) + SETTLE_EPSILON < charge_floor(counts, prices)
 
 
 def validate_run_id(run_id: str) -> str:
@@ -57,9 +68,12 @@ def _validator() -> jsonschema.Draft202012Validator:
 
 
 class Ledger:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, lock_prices: Callable[[str], Prices | None] | None = None) -> None:
+        """`lock_prices(slug)`: today's lock prices, the fallback for a run line written before the
+        projection prices were recorded on it (None when there is no readable lock)."""
         self.path = Path(path)
         self._lock_path = self.path.with_name("ledger.lock")
+        self._lock_prices = lock_prices
 
     @contextmanager
     def locked(self, blocking: bool = True) -> Iterator[None]:
@@ -103,10 +117,11 @@ class Ledger:
         return out
 
     def _index(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-        """(runs, intents). run: {"started", "finished"|None, "settled"|None}; intent: {"starting", "resolved"}.
+        """(runs, intents). run: {"started", "finished"|None, "settled": [lines, in order]};
+        intent: {"starting", "resolved"}.
 
-        First `finished` wins, the latest `settled` wins; a started/cancelled line that names no known
-        intent, or a finished/settled line that names no started run, is corruption."""
+        First `finished` wins; a started/cancelled line that names no known intent, or a
+        finished/settled line that names no started run, is corruption."""
         runs: dict[str, dict[str, Any]] = {}
         intents: dict[str, dict[str, Any]] = {}
         for n, e in enumerate(self.entries(), 1):
@@ -127,13 +142,13 @@ class Ledger:
                     if e["intent_id"] not in intents:
                         raise HarnessError(EXIT_FAILURE, f"ledger line {n}: started names an unknown intent")
                     intents[e["intent_id"]]["resolved"] = True
-                runs[rid] = {"started": e, "finished": None, "settled": None}
+                runs[rid] = {"started": e, "finished": None, "settled": []}
             else:
                 rid = e["run_id"]
                 if rid not in runs:
                     raise HarnessError(EXIT_FAILURE, f"ledger line {n}: {kind} without a started line")
                 if kind == "settled":
-                    runs[rid]["settled"] = e
+                    runs[rid]["settled"].append(e)
                 elif runs[rid]["finished"] is None:
                     runs[rid]["finished"] = e
         return runs, intents
@@ -148,22 +163,41 @@ class Ledger:
     @staticmethod
     def charge_line(run: dict[str, Any]) -> dict[str, Any] | None:
         """The line holding the run's latest charge: its last `settled`, else its `finished`, else None."""
-        return run.get("settled") or run["finished"]
+        return run["settled"][-1] if run["settled"] else run["finished"]
+
+    def prices_of(self, run: dict[str, Any]) -> Prices | None:
+        """The prices the run was projected with (its started line), else today's lock, else None."""
+        started = run["started"]
+        if "start_fee_usd" in started and "event_prices" in started:
+            return float(started["start_fee_usd"]), dict(started["event_prices"])
+        return self._lock_prices(started["slug"]) if self._lock_prices else None
+
+    def unsettled(self, run: dict[str, Any], line: dict[str, Any] | None) -> bool:
+        """THE settled rule for one of this run's charge lines (None: no line yet)."""
+        if line is None:
+            return True
+        return charge_unsettled(line["charged_usd"], line.get("charged_event_counts"), self.prices_of(run))
+
+    def settled_charge(self, run: dict[str, Any]) -> float | None:
+        """The run's charge for every total: None while its latest charge line is unsettled, else the
+        HIGHEST settled figure across its `finished` and `settled` lines (a stale, lower re-read that
+        landed last never lowers it)."""
+        latest = self.charge_line(run)
+        if self.unsettled(run, latest):
+            return None
+        lines = [x for x in (run["finished"], *run["settled"]) if x is not None]
+        return max(float(x["charged_usd"]) for x in lines if not self.unsettled(run, x))
 
     def charge_status(self, run_id: str) -> tuple[float | None, bool, float]:
-        """(recorded charge, unsettled?, per-run cap) of a run in the ledger, for a summary line."""
+        """(settled charge or None, unsettled?, per-run cap) of a run in the ledger, for a summary."""
         run = self.runs()[run_id]
-        line = self.charge_line(run)
-        unsettled = line is None or line_unsettled(line)
-        charged = None if line is None else line["charged_usd"]
-        return charged, unsettled, float(run["started"]["cap_usd"])
+        charged = self.settled_charge(run)
+        return charged, charged is None, float(run["started"]["cap_usd"])
 
     def cost_of(self, run: dict[str, Any]) -> float:
         """The settled charge once known, else the per-run cap the server enforces (R39)."""
-        line = self.charge_line(run)
-        if line is not None and not line_unsettled(line):
-            return float(line["charged_usd"])
-        return float(run["started"]["cap_usd"])
+        charged = self.settled_charge(run)
+        return float(run["started"]["cap_usd"]) if charged is None else charged
 
     def _costs(self) -> list[tuple[str, str, float]]:
         """(ts, slug, usd) for every run and every dangling intent."""
@@ -207,10 +241,12 @@ class Ledger:
                 and fin["status"] == "SUCCEEDED"
                 and fin["dataset_id"]
             ):
+                charged = self.settled_charge(r)
                 found = {
                     "run_id": fin["run_id"],
                     "dataset_id": fin["dataset_id"],
-                    "charged_usd": self.charge_line(r)["charged_usd"],
+                    "charged_usd": charged,
+                    "unsettled": charged is None,
                     "slug": r["started"]["slug"],
                 }
         return found
@@ -226,13 +262,18 @@ class Ledger:
 
     def settle(self, settled: dict[str, Any]) -> bool:
         """Append `settled` when the run is closed and its charge or counts differ from the latest
-        recorded ones (idempotent under concurrent reconcile)."""
+        recorded ones, and its figure is not below the highest settled charge already recorded (a stale
+        re-read from a concurrent reconcile). Idempotent under concurrent reconcile."""
         with self.locked():
             run = self.runs().get(settled["run_id"])
             if run is None or run["finished"] is None:
                 return False
-            line = self.charge_line(run)
-            if same_charge(line, settled):
+            if same_charge(self.charge_line(run), settled):
+                return False
+            lines = [run["finished"], *run["settled"]]
+            settled_figures = [float(x["charged_usd"]) for x in lines if not self.unsettled(run, x)]
+            new = settled["charged_usd"]
+            if new is not None and settled_figures and float(new) + SETTLE_EPSILON < max(settled_figures):
                 return False
             self.append(settled)
             return True
