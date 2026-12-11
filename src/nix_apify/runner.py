@@ -12,7 +12,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -125,7 +125,7 @@ def check_live_prices(api: ApifyApi, profile: Profile, lock: Lock, now: datetime
             memory = (actor.get("defaultRunOptions") or {}).get("memoryMbytes") or 1024
             try:
                 gigabytes = math.ceil(Decimal(str(memory)) / 1024)
-            except (InvalidOperation, ValueError):
+            except (InvalidOperation, ValueError, OverflowError):
                 raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live default memory is unreadable") from None
             fee = price(name) * max(1, gigabytes)
             if fee > Decimal(str(lock.start_fee_usd)):
@@ -290,20 +290,53 @@ def reconcile(
     return closed
 
 
+RESOLVE_SKEW = timedelta(minutes=5)
+
+
+def _parse_ts(value: Any) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _check_run_belongs(found: dict[str, Any], start: dict[str, Any], lock: Lock) -> None:
+    """A pasted run id must be this intent's run: same actor, same build, started no earlier than the intent."""
+    mismatched = []
+    if found.get("actId") != lock.actor_id:
+        mismatched.append("actId")
+    if found.get("buildNumber") != start["build"]:
+        mismatched.append("buildNumber")
+    try:
+        began = _parse_ts(found.get("startedAt"))
+        if began.tzinfo is None or began < _parse_ts(start["ts"]) - RESOLVE_SKEW:
+            mismatched.append("startedAt")
+    except ValueError:
+        mismatched.append("startedAt")
+    if mismatched:
+        raise HarnessError(
+            EXIT_USAGE,
+            f"run does not belong to intent {start['intent_id']}: mismatched {', '.join(mismatched)}",
+        )
+
+
 def resolve_intent(
     ledger: Ledger,
     api: ApifyApi | None,
     intent_id: str,
     *,
     run_id: str | None,
+    lock_for: Callable[[str], Lock] | None = None,
     now: Callable[[], datetime] = utc_now,
 ) -> None:
     """Operator resolution of a dangling intent: the console showed a run (`run_id`) or none."""
     if run_id is not None:
         validate_run_id(run_id)
-        if api is None:
-            raise HarnessError(EXIT_USAGE, "resolving with a run id needs the API")
-        api.get_run(run_id, wait_s=0)  # the run must exist; a typo exits 1 here
+        if api is None or lock_for is None:
+            raise HarnessError(EXIT_USAGE, "resolving with a run id needs the API and the actor lock")
+        peek = ledger._index()[1].get(intent_id)
+        if peek is None or peek["resolved"]:
+            raise HarnessError(EXIT_USAGE, f"intent {intent_id} is not open")
+        start = peek["starting"]
+        found = api.get_run(run_id, wait_s=0)  # the run must exist; a typo exits 1 here
+        _check_run_belongs(found, start, lock_for(start["slug"]))
     with ledger.locked():
         _runs, intents = ledger._index()
         intent = intents.get(intent_id)

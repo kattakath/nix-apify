@@ -164,13 +164,22 @@ def cmd_ledger(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     ledger = _ledger(harness)
     closed: list[str] = []
+    if args.action != "resolve" and (args.intent_id or args.run_id or args.no_run):
+        raise HarnessError(EXIT_USAGE, "an intent id, --run-id and --no-run belong to `ledger resolve`")
     if args.action == "resolve":
         if not args.intent_id or (args.run_id is None) == (not args.no_run):
             raise HarnessError(
                 EXIT_USAGE, "resolve needs an intent id and exactly one of --run-id / --no-run"
             )
         api = _api(harness) if args.run_id else None
-        resolve_intent(ledger, api, args.intent_id, run_id=args.run_id)
+        actors = args.harness.parent / "actors"
+        resolve_intent(
+            ledger,
+            api,
+            args.intent_id,
+            run_id=args.run_id,
+            lock_for=lambda slug: load_lock(actors / f"{_slug(slug)}.lock.json"),
+        )
     if args.action == "reconcile":
         closed = reconcile(ledger, _api(harness))
     months = {m: round(v, 5) for m, v in sorted(ledger.months().items())}

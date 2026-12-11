@@ -57,6 +57,9 @@ def _run_body(status="SUCCEEDED", usage=0.0123):
     return {
         "data": {
             "id": RUN_ID,
+            "actId": "AbCdEfGh12345678",
+            "buildNumber": "1.2.3",
+            "startedAt": "2026-12-11T12:00:01.000Z",
             "status": status,
             "defaultDatasetId": DATASET,
             "usageTotalUsd": usage,
@@ -400,7 +403,7 @@ def test_resolve_run_id_then_reconcile_closes_with_actual(
         _go(plan, profile, lock, harness, api, ledger)
     intent = _intents(ledger)[0]["intent_id"]
     stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.03))
-    resolve_intent(ledger, api, intent, run_id=RUN_ID, now=lambda: NOW)
+    resolve_intent(ledger, api, intent, run_id=RUN_ID, lock_for=lambda slug: lock, now=lambda: NOW)
     assert not ledger.open_intents() and len(ledger.open_runs()) == 1
     assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)  # not double counted
     assert reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None) == [RUN_ID]
@@ -416,6 +419,65 @@ def test_resolve_no_run_cancels(plan, profile, lock, harness, api, ledger, stub_
         _go(plan, profile, lock, harness, api, ledger)
     resolve_intent(ledger, api, _intents(ledger)[0]["intent_id"], run_id=None, now=lambda: NOW)
     assert ledger.month_to_date(NOW) == 0
+
+
+def _open_intent(plan, profile, lock, harness, api, ledger, stub_api):
+    _post_fails(stub_api, 503, {"error": {"type": "server-error", "message": "x"}})
+    with pytest.raises(HarnessError):
+        _go(plan, profile, lock, harness, api, ledger)
+    return _intents(ledger)[0]["intent_id"]
+
+
+def _resolve_with(stub_api, api, ledger, lock, intent, **fields):
+    body = _run_body("SUCCEEDED", 0.03)
+    body["data"].update(fields)
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", body)
+    return resolve_intent(ledger, api, intent, run_id=RUN_ID, lock_for=lambda slug: lock, now=lambda: NOW)
+
+
+@pytest.mark.parametrize(
+    ("fields", "name"),
+    [
+        ({"actId": "OtherActor9999999"}, "actId"),
+        ({"buildNumber": "9.9.9"}, "buildNumber"),
+        ({"startedAt": "2026-12-11T11:54:59.000Z"}, "startedAt"),  # 5m01s before the intent
+        ({"startedAt": "not-a-date"}, "startedAt"),
+        ({"buildNumber": None}, "buildNumber"),
+    ],
+)
+def test_resolve_run_must_belong_to_intent(fields, name, plan, profile, lock, harness, api, ledger, stub_api):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    with pytest.raises(HarnessError) as e:
+        _resolve_with(stub_api, api, ledger, lock, intent, **fields)
+    assert e.value.code == EXIT_USAGE and name in e.value.msg
+    assert len(ledger.open_intents()) == 1 and not ledger.open_runs()  # nothing appended
+
+
+def test_resolve_accepts_skewed_earlier_start(plan, profile, lock, harness, api, ledger, stub_api):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    _resolve_with(stub_api, api, ledger, lock, intent, startedAt="2026-12-11T11:55:30.000Z")
+    assert not ledger.open_intents() and len(ledger.open_runs()) == 1
+
+
+def test_resolve_cli_run_id_mismatch_exit_2(
+    consumer, plan, profile, lock, harness, api, ledger, stub_api, monkeypatch, capsys
+):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    body = _run_body("SUCCEEDED", 0.03)
+    body["data"]["actId"] = "OtherActor9999999"
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", body)
+    monkeypatch.setenv("APIFY_TOKEN", "tok-test")
+    monkeypatch.setenv("NIX_APIFY_API_BASE", stub_api.base)
+    argv = ["--harness", str(consumer), "ledger", "resolve", intent, "--run-id", RUN_ID]
+    assert cli.main(argv) == EXIT_USAGE
+    assert "actId" in capsys.readouterr().err and len(ledger.open_intents()) == 1
+
+
+def test_ledger_rejects_stray_arguments(consumer, ledger):
+    base = ["--harness", str(consumer), "ledger"]
+    assert cli.main([*base, "reconcile", "extra"]) == EXIT_USAGE
+    assert cli.main([*base, "--run-id", RUN_ID]) == EXIT_USAGE
+    assert cli.main([*base, "reconcile", "--no-run"]) == EXIT_USAGE
 
 
 def test_resolve_cli_flags(consumer, ledger, capsys):
@@ -492,6 +554,16 @@ def test_nan_item_is_a_handled_failure(plan, profile, lock, harness, api, ledger
 def test_unreadable_live_memory_exit_5(plan, profile, lock, harness, api, ledger, stub_api):
     live = _live_actor()
     live["data"]["defaultRunOptions"]["memoryMbytes"] = "lots"
+    _wire(stub_api, live=live)
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_DRIFT and not stub_api.calls("POST", POST)
+
+
+@pytest.mark.parametrize("memory", [float("inf"), 1e999])
+def test_infinite_live_memory_exit_5(memory, plan, profile, lock, harness, api, ledger, stub_api):
+    live = _live_actor()
+    live["data"]["defaultRunOptions"]["memoryMbytes"] = memory
     _wire(stub_api, live=live)
     with pytest.raises(HarnessError) as e:
         _go(plan, profile, lock, harness, api, ledger)
