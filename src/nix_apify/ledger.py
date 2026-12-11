@@ -24,36 +24,57 @@ import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
-from nix_apify.pricing import START_EVENTS
+from nix_apify.pricing import MAX, START_EVENTS
 
 RUN_ID_RE = re.compile(r"[A-Za-z0-9]{1,64}")
 TERMINAL = ("SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED")
 
 
-Prices = tuple[float, dict[str, float]]  # (start fee, event -> price) the run was projected with
+# (start fee, event -> price, price tier) the run was projected with
+Prices = tuple[float, dict[str, float], str]
 SETTLE_EPSILON = 1e-9
+PRICE_FIELDS = ("start_fee_usd", "event_prices", "price_tier")  # on starting/started lines
+
+
+def price_fields(prices: Prices) -> dict[str, Any]:
+    fee, events, tier = prices
+    return {"start_fee_usd": fee, "event_prices": events, "price_tier": tier}
+
+
+def prices_of_lock(lock: Any) -> Prices:
+    """A lock's projection prices, as recorded on the run line and read back as the legacy fallback."""
+    return float(lock.start_fee_usd), {k: float(v) for k, v in lock.events.items()}, str(lock.price_tier)
+
+
+def _counted(counts: dict[str, Any]) -> dict[str, Any]:
+    """The charged events other than the start event (that one is the start fee)."""
+    return {name: n for name, n in counts.items() if name not in START_EVENTS}
 
 
 def charge_floor(counts: dict[str, Any], prices: Prices) -> float:
-    """What the counted events cost at the projection prices: the start fee + count x price per priced
-    event (an unpriced event adds 0; a start event is already the start fee)."""
-    fee, events = prices
-    return fee + sum(
-        float(n) * float(events[name])
-        for name, n in counts.items()
-        if name in events and name not in START_EVENTS
-    )
+    """What the counted events cost at least: the start fee + count x price per priced event (an
+    unpriced event adds 0). A MAX-tier lock holds the WORST tier price, not the user's, so its events
+    add 0 and the floor is the start fee."""
+    fee, events, tier = prices
+    if tier == MAX:
+        return fee
+    return fee + sum(float(n) * float(events[name]) for name, n in _counted(counts).items() if name in events)
 
 
 def charge_unsettled(charged: Any, counts: Any, prices: Prices | None) -> bool:
     """THE settled rule (month-to-date, the post-run polls, reconcile, summaries). A charge is unsettled
     when there is no figure, no readable counts, or the figure does not cover its own counts at the
-    projection prices. Without prices (a legacy line and no lock to read) only a $0 figure is unsettled."""
+    projection prices; under a MAX-tier lock, a run that charged events must also cost MORE than the
+    start fee. Without prices (a legacy line and no lock to read) only a $0 figure is unsettled."""
     if charged is None or not isinstance(counts, dict):
         return True
     if prices is None:
         return charged == 0
-    return float(charged) + SETTLE_EPSILON < charge_floor(counts, prices)
+    charged = float(charged)
+    if charged + SETTLE_EPSILON < charge_floor(counts, prices):
+        return True
+    events_charged = sum(float(n) for n in _counted(counts).values()) > 0
+    return prices[2] == MAX and events_charged and charged <= prices[0] + SETTLE_EPSILON
 
 
 def validate_run_id(run_id: str) -> str:
@@ -168,8 +189,8 @@ class Ledger:
     def prices_of(self, run: dict[str, Any]) -> Prices | None:
         """The prices the run was projected with (its started line), else today's lock, else None."""
         started = run["started"]
-        if "start_fee_usd" in started and "event_prices" in started:
-            return float(started["start_fee_usd"]), dict(started["event_prices"])
+        if all(k in started for k in PRICE_FIELDS):
+            return float(started["start_fee_usd"]), dict(started["event_prices"]), started["price_tier"]
         return self._lock_prices(started["slug"]) if self._lock_prices else None
 
     def unsettled(self, run: dict[str, Any], line: dict[str, Any] | None) -> bool:

@@ -18,7 +18,7 @@ from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness, schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
 from nix_apify.filter import check_hold, preflight, preflight_filter
-from nix_apify.ledger import Ledger, Prices
+from nix_apify.ledger import Ledger, Prices, prices_of_lock
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile, profile_slugs, validate_profile
@@ -162,8 +162,7 @@ def _ledger(args: argparse.Namespace, harness: Harness) -> Ledger:
     def lock_prices(slug: str) -> Prices | None:
         if slug not in cache:
             try:
-                lock = load_lock(actors / f"{_slug(slug)}.lock.json")
-                cache[slug] = (float(lock.start_fee_usd), {k: float(v) for k, v in lock.events.items()})
+                cache[slug] = prices_of_lock(load_lock(actors / f"{_slug(slug)}.lock.json"))
             except HarnessError:
                 cache[slug] = None
         return cache[slug]

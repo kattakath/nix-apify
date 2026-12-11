@@ -30,7 +30,16 @@ from nix_apify.errors import (
     HarnessError,
 )
 from nix_apify.filter import preflight
-from nix_apify.ledger import TERMINAL, Ledger, Prices, charge_unsettled, validate_run_id
+from nix_apify.ledger import (
+    PRICE_FIELDS,
+    TERMINAL,
+    Ledger,
+    Prices,
+    charge_unsettled,
+    price_fields,
+    prices_of_lock,
+    validate_run_id,
+)
 from nix_apify.normalize import NormalizeResult, canonical_ts, normalize_run, write_run_context
 from nix_apify.plan import Plan, check_cap, check_minimal_cap, make_plan, plan_hash_of, write_plan
 from nix_apify.pricing import (
@@ -172,10 +181,6 @@ def _finished_entry(run: dict[str, Any], run_id: str, now: datetime) -> dict[str
     return _with_counts(entry, counts)
 
 
-def _lock_prices(lock: Lock) -> Prices:
-    return float(lock.start_fee_usd), {k: float(v) for k, v in lock.events.items()}
-
-
 def _settled(
     api: ApifyApi,
     run_id: str,
@@ -257,8 +262,8 @@ def run(
                 f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f})",
             )
         check_live_prices(api, profile, lock, now())
-        fee, event_prices = prices = _lock_prices(lock)
-        projected = {"start_fee_usd": fee, "event_prices": event_prices}  # the settled floor (ledger)
+        prices = prices_of_lock(lock)
+        projected = price_fields(prices)  # the settled floor (ledger.charge_unsettled)
         intent_id = uuid.uuid4().hex
         ledger.append(  # write-ahead: a lost response or a crash still counts the run (R30)
             {
@@ -459,7 +464,7 @@ def resolve_intent(
                 "build": start["build"],
                 "projected_usd": start["projected_usd"],
                 "cap_usd": start["cap_usd"],
-                **{k: start[k] for k in ("start_fee_usd", "event_prices") if k in start},
+                **{k: start[k] for k in PRICE_FIELDS if k in start},
             }
         )
 

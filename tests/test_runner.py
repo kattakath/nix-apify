@@ -884,11 +884,53 @@ def test_settle_polls_are_injectable(plan, profile, lock, harness, api, ledger, 
     assert len(stub_api.calls("GET", RUN_PATH)) == 2
 
 
-PRICES = {"start_fee_usd": 0.00005, "event_prices": {"widget-result": 0.002, "widget-detail": 0.004}}
+PRICES = {
+    "start_fee_usd": 0.00005,
+    "event_prices": {"widget-result": 0.002, "widget-detail": 0.004},
+    "price_tier": "FLAT",
+}
 
 
 def _priced(run_id, **prices):
-    return {**_started(run_id), **(prices or PRICES)}
+    return {**_started(run_id), **PRICES, **prices}
+
+
+@pytest.mark.parametrize(
+    ("tier", "charged", "mtd"),
+    [
+        # MAX: the tier price is a worst case, so a correct charge can sit below count x price; the floor
+        # is the start fee, and with charged events the figure must exceed it
+        ("MAX", 0.05, 0.05),  # below 10 x $0.008 = $0.08, above the start fee: settled
+        ("MAX", 0.00005, 0.5),  # only the start fee although 10 events were charged: unsettled
+        ("FLAT", 0.05, 0.5),  # a flat price is exact: $0.05 < $0.08005 stays unsettled
+        ("FREE", 0.05, 0.5),  # a named tier is exact too
+        ("FLAT", 0.08005, 0.08005),
+    ],
+)
+def test_a_max_tier_floor_is_the_start_fee(ledger, tier, charged, mtd):
+    ledger.append(_priced("t1", price_tier=tier, event_prices={"widget-result": 0.008}))
+    ledger.append(_finished("t1", charged=charged, counts={"widget-result": 10}))
+    assert ledger.month_to_date(NOW) == pytest.approx(mtd)
+
+
+def test_max_tier_with_nothing_counted_needs_only_the_start_fee(ledger):
+    ledger.append(_priced("t2", price_tier="MAX"))
+    ledger.append(_finished("t2", charged=0.00005, counts={"widget-result": 0}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.00005)
+
+
+def test_legacy_line_uses_the_current_locks_tier(ledger):
+    priced = Ledger(ledger.path, lock_prices=lambda slug: (0.00005, {"widget-result": 0.008}, "MAX"))
+    ledger.append(_started("l3"))
+    ledger.append(_finished("l3", charged=0.05, counts={"widget-result": 10}))
+    assert priced.month_to_date(NOW) == pytest.approx(0.05)
+
+
+def test_started_line_records_the_lock_tier(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api)
+    _go(plan, profile, lock, harness, api, ledger)
+    for kind in ("starting", "started"):
+        assert [e for e in ledger.entries() if e["event"] == kind][0]["price_tier"] == lock.price_tier
 
 
 def test_zero_with_no_counted_events_is_unsettled_when_a_start_fee_applies(ledger):
@@ -911,7 +953,7 @@ def test_legacy_line_without_prices_trusts_only_a_nonzero_charge(ledger):
 
 
 def test_legacy_line_falls_back_to_the_current_lock_prices(ledger):
-    priced = Ledger(ledger.path, lock_prices=lambda slug: (0.00005, {"widget-result": 0.002}))
+    priced = Ledger(ledger.path, lock_prices=lambda slug: (0.00005, {"widget-result": 0.002}, "FLAT"))
     ledger.append(_started("l2"))
     ledger.append(_finished("l2", charged=0.03, counts={"widget-result": 40}))  # floor $0.08005
     assert priced.month_to_date(NOW) == pytest.approx(0.5)

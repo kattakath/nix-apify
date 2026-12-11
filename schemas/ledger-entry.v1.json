@@ -21,6 +21,12 @@
       "propertyNames": { "type": "string", "minLength": 1, "maxLength": 256 },
       "additionalProperties": { "type": "number", "minimum": 0 }
     },
+    "price_tier": {
+      "description": "The lock's price_tier (a tier name, MAX or FLAT). Under MAX the event prices are a worst case, so the settled floor is the start fee alone.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
     "charged_event_counts": {
       "description": "The run's chargedEventCounts: event name -> times charged. Absent when the run object had none or any entry was unreadable; a charge without counts, or below start fee + count x price, is unsettled.",
       "type": "object",
@@ -45,7 +51,8 @@
         "projected_usd": { "type": "number", "minimum": 0 },
         "cap_usd": { "type": "number", "minimum": 0 },
         "start_fee_usd": { "$ref": "#/$defs/start_fee_usd" },
-        "event_prices": { "$ref": "#/$defs/event_prices" }
+        "event_prices": { "$ref": "#/$defs/event_prices" },
+        "price_tier": { "$ref": "#/$defs/price_tier" }
       }
     },
     {
@@ -75,7 +82,8 @@
         "projected_usd": { "type": "number", "minimum": 0 },
         "cap_usd": { "type": "number", "minimum": 0 },
         "start_fee_usd": { "$ref": "#/$defs/start_fee_usd" },
-        "event_prices": { "$ref": "#/$defs/event_prices" }
+        "event_prices": { "$ref": "#/$defs/event_prices" },
+        "price_tier": { "$ref": "#/$defs/price_tier" }
       }
     },
     {
