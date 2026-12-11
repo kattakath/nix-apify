@@ -1,0 +1,156 @@
+# nix-apify Plan 2: producing and publishing Actors (design, 2026-12-11)
+
+> Status: draft for operator approval. Extends § 5.4 of `2026-12-11-nix-apify-design.md`; where they
+> differ, this document wins. Nothing here names a private consumer.
+
+## 1. Intent and why
+
+Turn nix-apify from a **consumer** of Store Actors into a **producer** too: one tested path that takes a
+record contract and yields an Apify Actor that can be run privately, handed to a client, or published to
+the Apify Store.
+
+The operator wants all four outcomes (2026-12-11): **PPE revenue**, a **public portfolio**, **client
+delivery**, and **own-pipeline use**. So the path serves every Actor the same way; the Store listing is
+one destination among four, never the default.
+
+**Success:** a new generic Actor is `nix flake init -t github:kattakath/nix-apify#actor` + a record
+contract + its extraction code; everything else (schemas, gates, the local loop, capped cloud test runs)
+comes from the core. The first such Actor, a **structured-data extractor**, reaches a private push.
+
+## 2. Goals / non-goals / anti-goals
+
+| Goals | Non-goals (Plan 2) | Anti-goals (failure even if it "works") |
+|---|---|---|
+| `templates.actor`: Apify's official Python template, pinned, plus nix-apify glue | A Store listing (a separate operator go/no-go later) | A publishable Actor that targets adult-domain content or one named site's personal data |
+| `<cli> actor gen-schemas` from the record contract, with a drift check | A JS/TS template | A hand-edited `dataset_schema.json` (second source) |
+| Two gates: `actor push-check`, `actor publish-check` | Choosing PPE prices for the first Actor | `apify push` or a publish that skipped its gate |
+| The first Actor: structured-data extractor, to a private push | Scheduling, Standby mode, MCP server mode | Test runs of our own Actor that bypass the per-run and monthly caps |
+| ADR NA-0001 (+ one-line SH-0001 pointer) | Selling a crawl engine or a per-site data product (SH-0001 still holds there) | A token in a repo, a log, or a command line |
+
+## 3. Constraints (checked at the source)
+
+- **Prior decision:** scrape-harness SH-0001 (2026-12-03) killed three Store products: the engine as an
+  Actor/template, a generic change-monitor, and a per-site data product. Its business finding: Store
+  buyers pay for **data**, templates have no revenue mechanism. **What changes now:** the goal is a
+  reusable producer path serving four outcomes, not one product; a revenue Actor must still justify
+  itself one at a time at its own publish go/no-go. The per-site personal-data kill and the adult-domain
+  ban stand unchanged.
+- **Apify template:** Apify's official Python template (`apify/actor-templates`, `python-start`) ships
+  `.actor/actor.json`, `input_schema.json`, `dataset_schema.json`, a `Dockerfile` on
+  `apify/actor-python:<ver>`, `requirements.txt`, `src/main.py`; PPE templates add
+  `.actor/pay_per_event.json` and `Actor.charge({...})` (Apify docs via Context7, 2026-12-11). The SDK is
+  installed inside Apify's Docker build, not via Nix (spec § 5.4).
+- **Local tooling:** nixpkgs `apify-cli` 1.14.0 runs `apify run` / `apify push` (spec § 3); it has no
+  max-charge flag, which is why cloud runs go through nix-apify's capped `run`.
+- **Denylist:** scrape-harness `lib.adultVocab` (pinned input already in the flake) — the same pattern as
+  `checks.no-consumer-names`.
+- **Secrets:** the Apify token reaches `apify push` only via `secret exec` (Keychain item NAME);
+  never printed.
+- **Public:** the template and the first Actor's repo are public-bound; synthetic `example.invalid`
+  fixtures only.
+
+## 4. Approaches (operator picked A, 2026-12-11)
+
+| | **A. Pinned Apify template + nix-apify gates ✅** | B. One monorepo for all Actors | C. `apify create` + gates per Actor |
+|---|---|---|---|
+| What | `templates.actor` overlays Apify's official Python template at a pinned ref; one repo per Actor | `kattakath/apify-actors`, a folder per Actor, one flake | No template of ours; flake + gates added by hand per Actor |
+| Why it won / lost | Max reuse of Apify's maintained SDK/Dockerfile; each Actor publishes, hands off, or stays private cleanly | A client hand-off or one public listing drags the whole repo | Glue copied per Actor drifts |
+
+## 5. Design
+
+### 5.1 Pieces and where they live
+
+```
+kattakath/nix-apify (core)
+  templates/actor/            Apify python-start at a pinned ref + nix-apify overlay (flake, tests, gates)
+  src/nix_apify/actor.py      gen-schemas, push-check, publish-check
+  schemas/actor-manifest.v1.json   the overlay's own config (contract name, pricing on/off, publish intent)
+  docs/decisions/NA-0001-producing-actors.md
+kattakath/<first-actor repo>  from the template: the structured-data extractor
+```
+
+### 5.2 Template (`nix flake init -t github:kattakath/nix-apify#actor`)
+
+- **Upstream part, pinned:** Apify's `python-start` files at a recorded commit of `apify/actor-templates`
+  (the pin lives in the core flake; a bump is a reviewed PR — third-party pin rule).
+- **Overlay part:** `flake.nix` (inputs.nix-apify; `checks`: schema drift, tests, `push-check`),
+  `actor.toml` (manifest, `actor-manifest.v1`), `records/<name>.v1.json` (the contract, or a flake input
+  from a consumer — § 6b of the main spec), `tests/` with fixtures, a README skeleton, `.gitignore`
+  refusing data.
+- **PPE wired, off by default:** `actor.toml [pricing] enabled = false`; when true, the template's
+  `pay_per_event.json` and a `charge()` helper are active and `publish-check` requires prices.
+- **A `template-wiring` check** (scrape-harness pattern) keeps the template and the core in step.
+
+### 5.3 One source: `<cli> actor gen-schemas`
+
+- Reads `records/<name>.v1.json` and writes `.actor/dataset_schema.json` (fields + a default overview
+  view) and the output-schema views. Deterministic; `--check` mode is the flake drift check.
+- Input schema stays hand-written (it is the Actor's UI), but `push-check` validates it is a valid
+  Apify input schema and that every input the code reads is declared.
+
+### 5.4 Gates
+
+| Gate | Runs | Refuses when |
+|---|---|---|
+| `actor push-check` (before any `apify push`) | offline | schemas drift from the contract; tests not green; denylist hit (adult vocab, private names via ci-land literals at landing) in the tree; `actor.json` name/version invalid; token-shaped strings present |
+| `actor publish-check` (before any Store publish) | offline + read-only API | everything in push-check, plus: README sections present (what, input, output, pricing, limits, legal note); pricing enabled with every charged event priced; the manifest declares the Actor **generic** (no single named target site) and no personal-data fields in the contract (a field-name denylist + a manifest attestation the operator signs off at go/no-go) |
+
+- The kattakath/skills plugin (Task 10 territory, briefed separately) asks before `apify push` and
+  blocks a publish whose check failed; the CLI gates are the real enforcement.
+
+### 5.5 The local loop and capped cloud runs
+
+- `apify run` against fixtures locally (no cost).
+- `apify push` → private Actor on the operator's account (via `secret exec`).
+- Cloud test runs of our own Actor go through the **existing** capped path: the Actor gets a normal
+  `actors/<slug>.toml` profile + lock in a consumer (or the Actor repo's own test harness), so `plan` /
+  `run` enforce per-run and monthly caps exactly as for Store Actors. **Weakest assumption:** a private
+  Actor is PPE-priced so the cap applies; if it is left unpriced (compute-billed), `run` refuses it
+  (exit 4) — test runs then need temporary PPE pricing on the private Actor, or a documented
+  compute-billed exception. Builder flags which holds when wiring it.
+
+### 5.6 The first Actor: structured-data extractor
+
+- **Input:** `startUrls` (list), `maxPages` (limit alias), `formats` (json-ld / microdata / opengraph /
+  rdfa; default all), `respectRobotsTxt` (default true), `maxRequestsPerMinute`.
+- **Output record** `structured_page.v1`: `url`, `fetched_at`, `status`, `types[]` (schema.org types
+  found), `jsonld[]`, `microdata[]`, `opengraph{}`, `error` (null when ok). No per-person fields.
+- **Code:** Python, Apify SDK + `extruct` + `httpx` (pinned in `requirements.txt`); polite by default
+  (robots.txt, rate ceiling — the scrape-harness safeguards, restated, not imported: the cloud runtime
+  is Apify's, not Nix's).
+- **PPE events (prices TBD at publish go/no-go):** `page-extracted` per page; Apify's start event.
+- **Done = private push + one capped cloud run on `example.invalid`-free public test URLs the builder
+  picks from schema.org's own example pages, with records valid against the contract.**
+
+### 5.7 ADR NA-0001
+
+nix-apify's first decision record (MADR, series `NA-NNNN`): producing Actors is in scope; Store publishing
+allowed for **generic** Actors behind `publish-check`; adult-domain and per-site personal-data Actors never
+publishable; supersedes SH-0001 only for "generic Actors"; SH-0001 gets one pointer line (sent to the
+scrape-harness session, never edited from here).
+
+## 6. Testing
+
+- Core: `gen-schemas` golden tests from a widget contract; `--check` red on drift; push/publish-check
+  red/green fixtures (denylist hit, missing README section, unpriced event, personal-data field).
+- Template: `nix flake init -t path:<core>#actor` in a scratch dir → `nix flake check
+  --override-input nix-apify path:<core>` green (same as the consumer template check).
+- First Actor: unit tests on local HTML fixtures (synthetic pages with JSON-LD/microdata/OG);
+  `apify run` locally; then one capped cloud run (operator's live yes: paid).
+
+## 7. Left to the builder
+
+The pinned `actor-templates` commit; file layout inside the overlay; the README skeleton's wording; the
+personal-data field-name denylist contents (start small, documented); httpx vs the SDK's own client;
+the first Actor's repo name (proposal: `kattakath/apify-structured-data`, public-bound).
+
+## 8. Calls I made (operator: check these)
+
+| Call | Why / what it beat |
+|---|---|
+| Two gates (push-check, publish-check), not one | a private/client push must not need Store-only items (README, prices) |
+| PPE wired but off by default | pipeline and client Actors need no pricing |
+| Input schema hand-written, dataset schema generated | input is UI (Actor-specific); output is the contract (one source) |
+| Cloud test runs reuse the capped `run` path | no second spend path; anti-goal "test runs bypass caps" |
+| Python + extruct for the first Actor | scrape-harness already uses extruct; same language as the core |
+| First Actor's prices deferred to the publish go/no-go | Plan 2 stops at a private push |
