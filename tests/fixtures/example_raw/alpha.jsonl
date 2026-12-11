@@ -1,0 +1,3 @@
+{"id": "wdg-001", "title": "Blue gear widget", "url": "https://example.invalid/w/wdg-001", "durationSec": "150", "publishedAt": "2026-12-08T12:00:00+00:00", "isHd": "yes", "tags": ["gears", "blue"]}
+{"id": "wdg-002", "title": "Small sprocket", "url": "https://example.invalid/w/wdg-002", "durationSec": "45", "publishedAt": "2026-12-10T12:00:00Z", "isHd": "no", "tags": ["sprockets"]}
+{"id": "wdg-003", "title": "Gadget hub", "url": "https://example.invalid/w/wdg-003", "durationSec": 600, "publishedAt": "2026-11-27T12:00:00Z", "isHd": "yes", "tags": []}

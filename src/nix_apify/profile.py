@@ -11,7 +11,7 @@ from typing import Any
 import jsonschema
 
 from nix_apify.config import schema_path
-from nix_apify.errors import EXIT_DRIFT, EXIT_USAGE, HarnessError
+from nix_apify.errors import EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.transforms import TransformError, parse_spec, source_paths
 
 
@@ -124,6 +124,46 @@ def load_lock(path: Path) -> Lock:
             "start_fee_usd": float(raw["start_fee_usd"]),
         }
     )
+
+
+def profile_slugs(actors: Path) -> list[str]:
+    """Every profile slug under actors/ (`<slug>.toml`), sorted."""
+    return sorted(p.name.removesuffix(".toml") for p in Path(actors).glob("*.toml"))
+
+
+def load_contract(root: Path, record: str) -> dict[str, Any]:
+    """records/<record>.json: readable JSON and a valid JSON Schema (Draft 2020-12)."""
+    path = Path(root) / "records" / f"{record}.json"
+    contract = _read(path, json.loads, "JSON")
+    try:
+        jsonschema.Draft202012Validator.check_schema(contract)
+    except jsonschema.SchemaError:
+        raise HarnessError(EXIT_USAGE, f"record contract {path.name} is not a valid JSON Schema") from None
+    return contract
+
+
+def validate_profile(root: Path, slug: str, knobs: list[str]) -> Profile:
+    """Offline: profile + lock load, agree with each other, the record contract exists and covers the map,
+    and every input alias is a knob harness.toml declares. Raises the first HarnessError."""
+    actors = Path(root) / "actors"
+    profile = load_profile(actors / f"{slug}.toml")
+    lock = load_lock(actors / f"{slug}.lock.json")
+    validate_against_lock(profile, lock)
+    if lock.pricing_model != "PAY_PER_EVENT":
+        raise HarnessError(EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is not PAY_PER_EVENT")
+    undeclared = sorted(set(profile.aliases) - set(knobs))
+    if undeclared:
+        raise HarnessError(EXIT_USAGE, f"{slug}: input alias(es) {undeclared} are not knobs in harness.toml")
+    contract = load_contract(root, profile.record)
+    props = contract.get("properties")
+    if isinstance(props, dict) and contract.get("additionalProperties") is False:
+        outside = sorted(set(profile.map) - set(props))
+        if outside:
+            raise HarnessError(EXIT_USAGE, f"{slug}: map field(s) {outside} are not in {profile.record}")
+    unmapped = sorted(set(contract.get("required", [])) - set(profile.map))
+    if unmapped:
+        raise HarnessError(EXIT_USAGE, f"{slug}: {profile.record} requires unmapped field(s) {unmapped}")
+    return profile
 
 
 def validate_against_lock(profile: Profile, lock: Lock) -> None:

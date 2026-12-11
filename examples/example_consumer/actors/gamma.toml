@@ -1,0 +1,23 @@
+# Synthetic actor "gamma": id `sku`, NESTED duration seconds, EPOCH dates, `media.hd` as 1/0, and a
+# url that is sometimes only in a `links` list.
+actor  = "example/gamma"
+build  = "0.9.12"
+record = "widget.v1"
+
+[cost]
+cap_usd_per_run = 0.50
+events = { result = "item-scraped" }
+
+[input.aliases]
+query = "q"
+limit = "count"
+urls  = "startUrls"
+
+[map]
+id          = "sku"
+title       = "headline"
+url         = "coalesce(permalink,links.0)"
+duration_s  = "metrics.runtimeSeconds|int"
+uploaded_at = "createdTs|iso8601"
+hd          = "media.hd|bool"
+tags        = "labels|list"

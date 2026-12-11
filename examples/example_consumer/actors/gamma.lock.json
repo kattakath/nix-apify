@@ -1,0 +1,23 @@
+{
+  "actor_id": "ExGammaActor0003",
+  "actor": "example/gamma",
+  "build_number": "0.9.12",
+  "build_id": "bLdGamma00000003",
+  "pricing_model": "PAY_PER_EVENT",
+  "events": { "item-scraped": 0.002 },
+  "price_tier": "FLAT",
+  "start_fee_usd": 0.00005,
+  "input_schema_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "output_schema_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "input_schema": {
+    "title": "Gamma widgets input",
+    "type": "object",
+    "properties": {
+      "q": { "type": "string" },
+      "count": { "type": "integer", "minimum": 1, "default": 25 },
+      "startUrls": { "type": "array", "items": { "type": "string" } }
+    }
+  },
+  "output_fields": ["sku", "headline", "permalink", "links", "metrics", "createdTs", "media", "labels"],
+  "locked_at": "2026-12-11T09:00:00Z"
+}

@@ -9,6 +9,18 @@ EXIT_DRIFT = 5  # live Actor differs from its lock
 EXIT_UPSTREAM = 6  # upstream run did not end SUCCEEDED
 EXIT_FILTER = 7  # record filter failed closed
 
+# The ONE exit-code table: `cli spec --format md` renders it into docs/cli.md (and a consumer's).
+EXIT_CODES: dict[int, str] = {
+    EXIT_OK: "ok",
+    EXIT_FAILURE: "failure (also: a generated file differs, `--check`)",
+    EXIT_USAGE: "usage or config error (bad flag, harness, profile, lock, contract; env var unset)",
+    EXIT_COST: "cost refusal: over the per-run or the monthly cap, or no limit to project from",
+    EXIT_PRICING: "unsupported pricing model (not pay-per-event)",
+    EXIT_DRIFT: "drift: the live Actor (or the profile) differs from its lock",
+    EXIT_UPSTREAM: "the upstream run did not end SUCCEEDED",
+    EXIT_FILTER: "the record filter failed closed (nothing published)",
+}
+
 
 class HarnessError(Exception):
     """A refusal that maps to a process exit code. `msg` never carries a secret or a path."""

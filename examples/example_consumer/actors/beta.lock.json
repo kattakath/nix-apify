@@ -1,0 +1,22 @@
+{
+  "actor_id": "ExBetaActor00002",
+  "actor": "example/beta",
+  "build_number": "2.3.0",
+  "build_id": "bLdBeta000000002",
+  "pricing_model": "PAY_PER_EVENT",
+  "events": { "result": 0.0015, "detail-page": 0.003 },
+  "price_tier": "GOLD",
+  "start_fee_usd": 0.0001,
+  "input_schema_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "output_schema_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "input_schema": {
+    "title": "Beta widgets input",
+    "type": "object",
+    "properties": {
+      "keywords": { "type": "string" },
+      "maxResults": { "type": "integer", "minimum": 1, "maximum": 100, "default": 10 }
+    }
+  },
+  "output_fields": ["widgetId", "widgetName", "link", "lengthMinutes", "addedAgo", "isHD", "widgetTags", "trackingPixel"],
+  "locked_at": "2026-12-11T09:00:00Z"
+}

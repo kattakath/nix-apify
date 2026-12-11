@@ -1,0 +1,3 @@
+{"sku": "wdg-001", "headline": "Blue gear widget", "permalink": "https://example.invalid/w/wdg-001", "metrics": {"runtimeSeconds": 150}, "createdTs": 1796731200, "media": {"hd": 1}, "labels": ["gears", "blue"]}
+{"sku": "wdg-002", "headline": "Small sprocket", "permalink": "https://example.invalid/w/wdg-002", "metrics": {"runtimeSeconds": "45"}, "createdTs": 1796904000, "media": {"hd": 0}, "labels": ["sprockets"]}
+{"sku": "wdg-003", "headline": "Gadget hub", "links": ["https://example.invalid/w/wdg-003"], "metrics": {"runtimeSeconds": 600}, "createdTs": 1795780800, "media": {"hd": 1}, "labels": []}

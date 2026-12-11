@@ -11,7 +11,9 @@ from nix_apify.normalize import normalize
 from nix_apify.profile import Profile
 
 FIX = Path(__file__).parent / "fixtures"
-CONTRACT = json.loads((FIX / "records" / "widget.v1.json").read_text())
+# the ONE widget contract: the example consumer's (the template's copy is cmp-checked in flake.nix)
+CONTRACT_FILE = Path(__file__).parent.parent / "examples" / "example_consumer" / "records" / "widget.v1.json"
+CONTRACT = json.loads(CONTRACT_FILE.read_text())
 
 
 def make_profile(**kw):
@@ -213,7 +215,7 @@ def test_cli_normalize_stdout_has_no_rows(tmp_path, monkeypatch, capsys):
         'uploaded_at = "madeDate|iso8601"\nhd = "isInStock|bool"\n'
     )
     shutil.copy(FIX / "profiles" / "widget-finder.lock.json", consumer / "actors" / "widget-finder.lock.json")
-    shutil.copy(FIX / "records" / "widget.v1.json", consumer / "records" / "widget.v1.json")
+    shutil.copy(CONTRACT_FILE, consumer / "records" / "widget.v1.json")
     shutil.copy(
         Path(__file__).parent.parent / "examples" / "example_consumer" / "harness.toml",
         consumer / "harness.toml",

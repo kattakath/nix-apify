@@ -1,0 +1,25 @@
+# Synthetic actor "beta": id `widgetId`, duration in MINUTES, RELATIVE dates ("3 days ago"), `isHD`
+# (capital D) as a JSON boolean. Its events are priced by subscription tier (lock price_tier).
+actor  = "example/beta"
+build  = "2.3.0"
+record = "widget.v1"
+
+[cost]
+cap_usd_per_run = 0.50
+events = { result = "result", detail = "detail-page" }
+
+[input.aliases]
+query = "keywords"
+limit = "maxResults"
+
+[map]
+id          = "widgetId"
+title       = "widgetName"
+url         = "link"
+duration_s  = "lengthMinutes|minutes_to_s"
+uploaded_at = "addedAgo|relative_ago"
+hd          = "isHD|bool"
+tags        = "widgetTags|list"
+
+[map.drop]
+fields = ["trackingPixel"]

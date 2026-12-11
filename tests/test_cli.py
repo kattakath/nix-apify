@@ -15,6 +15,6 @@ def test_harness_error_maps_to_its_exit_code(monkeypatch, capsys):
     def boom(_argv=None):
         raise HarnessError(EXIT_COST, "over the cap")
 
-    monkeypatch.setattr(cli, "build_parser", lambda: type("P", (), {"parse_args": staticmethod(boom)})())
+    monkeypatch.setattr(cli, "build_parser", lambda *_: type("P", (), {"parse_args": staticmethod(boom)})())
     assert cli.main([]) == EXIT_COST
     assert "over the cap" in capsys.readouterr().err

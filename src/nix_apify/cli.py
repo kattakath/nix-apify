@@ -9,23 +9,23 @@ import os
 import sys
 from pathlib import Path
 
-from nix_apify import __version__
+from nix_apify import __version__, agents_md, clispec
 from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness
 from nix_apify.errors import EXIT_DRIFT, EXIT_OK, EXIT_USAGE, HarnessError
 from nix_apify.ledger import Ledger
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
-from nix_apify.profile import load_lock, load_profile
+from nix_apify.profile import load_lock, load_profile, profile_slugs, validate_profile
 from nix_apify.profile_add import add as profile_add
 from nix_apify.profile_add import check as profile_check
 from nix_apify.runner import fetch, reconcile, refresh, resolve_intent, revalidate_plan, run, utc_now
 
+DEFAULT_PROG = "nix-apify"
 
-def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="nix-apify", description="Run pay-per-event Apify Actors under hard $ caps."
-    )
+
+def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=prog, description="Run pay-per-event Apify Actors under hard $ caps.")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument(
         "--harness",
@@ -64,7 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("spend", help="$ per profile for a month")
     sp.add_argument("--month", metavar="YYYY-MM")
     sp.add_argument("--json", action="store_true")
-    pf = sub.add_parser("profile", help="add a profile from a live Actor, or check profiles for drift")
+    pf = sub.add_parser(
+        "profile", help="add a profile from a live Actor, check it for drift, or validate it offline"
+    )
     pfs = pf.add_subparsers(dest="profile_command", required=True)
     pa = pfs.add_parser("add", help="write a draft profile and its lock from <owner/name>")
     pa.add_argument("actor", metavar="owner/name")
@@ -72,6 +74,22 @@ def build_parser() -> argparse.ArgumentParser:
     pc = pfs.add_parser("check", help="compare locks with the live Actors (exit 5 on drift)")
     pc.add_argument("slugs", nargs="*", metavar="slug")
     pc.add_argument("--json", action="store_true")
+    pv = pfs.add_parser(
+        "validate",
+        help="offline: profile + lock load and agree, aliases are declared knobs, the record contract "
+        "exists and covers the map (exit 2, or 4/5, on the first invalid; every slug is reported)",
+    )
+    pv.add_argument("slugs", nargs="*", metavar="slug")
+    pv.add_argument("--json", action="store_true")
+    cl = sub.add_parser("cli", help="this CLI described: the command and flag tree (offline)")
+    cls = cl.add_subparsers(dest="cli_command", required=True)
+    cs = cls.add_parser("spec", help="every command, argument and exit code; md renders docs/cli.md")
+    cs.add_argument("--format", choices=["jsonl", "md"], default="jsonl")
+    cs.add_argument("--check", type=Path, metavar="FILE", help="exit 1 with a diff when FILE differs")
+    cm = sub.add_parser(
+        "claude-md", help="write AGENTS.md from CLAUDE.md and the profile list (offline, one source)"
+    )
+    cm.add_argument("--check", action="store_true", help="exit 1 with a diff when AGENTS.md differs")
     return p
 
 
@@ -266,9 +284,41 @@ def cmd_normalize(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _small(results: dict[str, str]) -> dict[str, str]:
+    """A prefix of results whose JSON stays well under the 1 KB --json budget."""
+    shown: dict[str, str] = {}
+    for k, v in results.items():
+        if len(json.dumps({**shown, k: v}, sort_keys=True)) > 800:
+            break
+        shown[k] = v
+    return shown
+
+
+def cmd_profile_validate(args: argparse.Namespace, harness: Harness) -> int:
+    """Offline (no token, no data/state roots): every named slug, or all, reported; exit = first failure."""
+    root = args.harness.parent
+    slugs = [_slug(s) for s in args.slugs] or profile_slugs(root / "actors")
+    invalid: dict[str, str] = {}
+    first_code = EXIT_OK
+    lines: list[str] = []
+    for slug in slugs:
+        try:
+            validate_profile(root, slug, harness.knobs)
+            lines.append(f"{slug}: ok")
+        except HarnessError as e:
+            invalid[slug] = e.msg
+            first_code = first_code or e.code
+            lines.append(f"{slug}: {e.msg}")
+    summary = {"validated": len(slugs), "invalid": _small(invalid), "invalid_total": len(invalid)}
+    _emit(args, summary, lines or ["no profiles found"])
+    return first_code
+
+
 def cmd_profile(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     actors = args.harness.parent / "actors"
+    if args.profile_command == "validate":
+        return cmd_profile_validate(args, harness)
     if args.profile_command == "check":
         slugs = [_slug(s) for s in args.slugs] or sorted(
             p.name.removesuffix(".lock.json") for p in actors.glob("*.lock.json")
@@ -283,20 +333,51 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return _emit(args, summary, [f"slug: {slug}", f"profile: {toml_path}", f"lock: {lock_path}"])
     drifted = {slug: profile_check(slug, actors, api).changed for slug in slugs}
     drifted = {k: v for k, v in drifted.items() if v}
-    shown: dict[str, list[str]] = {}
-    for slug, fields in drifted.items():  # keep the --json summary under 1 KB
-        if len(json.dumps({**shown, slug: fields}, sort_keys=True)) > 800:
-            break
-        shown[slug] = fields
-    summary = {"checked": len(slugs), "drift": shown, "drift_total": len(drifted)}
+    summary = {"checked": len(slugs), "drift": _small(drifted), "drift_total": len(drifted)}
     lines = [f"{s}: drift: {', '.join(drifted[s])}" if s in drifted else f"{s}: ok" for s in slugs]
     _emit(args, summary, lines)
     return EXIT_DRIFT if drifted else EXIT_OK
 
 
+def _harness_path(argv: list[str] | None) -> Path:
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--harness", type=Path, default=Path("harness.toml"))
+    return pre.parse_known_args(argv)[0].harness
+
+
+def _prog(argv: list[str] | None) -> str:
+    """The consumer's CLI name (harness.toml [consumer].cli) when its harness file exists, so help and
+    `cli spec` speak the renamed CLI; else nix-apify. A broken harness falls back here and is refused by
+    the command itself (`cli spec` loads it again)."""
+    path = _harness_path(argv)
+    if not path.is_file():
+        return DEFAULT_PROG
+    try:
+        return load_harness(path).cli
+    except HarnessError:
+        return DEFAULT_PROG
+
+
+def cmd_cli(args: argparse.Namespace) -> int:
+    if args.harness.is_file():
+        load_harness(args.harness)  # a present but broken harness is refused, never rendered around
+    return clispec.check_or_print(clispec.render(args.parser, args.format), args.check)
+
+
+def cmd_claude_md(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    code, path, written = agents_md.write_or_check(args.harness.parent, harness.cli, args.check)
+    if not args.check:
+        print(f"agents: {path}")
+        print(f"written: {str(written).lower()}")
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
-        args = build_parser().parse_args(argv)
+        parser = build_parser(_prog(argv))
+        args = parser.parse_args(argv)
+        args.parser = parser
         command = getattr(args, "command", None)
         handler = {
             "normalize": cmd_normalize,
@@ -307,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
             "ledger": cmd_ledger,
             "spend": cmd_spend,
             "profile": cmd_profile,
+            "cli": cmd_cli,
+            "claude-md": cmd_claude_md,
         }.get(command or "")
         if handler:
             return handler(args)
