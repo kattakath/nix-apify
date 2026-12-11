@@ -35,6 +35,9 @@ class Profile:
     mode: Literal["ppe", "compute"] = "ppe"  # [cost] mode: compute = your own Actor (R-P2-2)
     memory_mbytes: int | None = None  # compute: sent as the run's `memory`
     timeout_secs: int | None = None  # compute: sent as the run's `timeout`
+    events: dict[str, str] = field(
+        default_factory=dict
+    )  # [cost] events as written: label -> Apify event name
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,7 @@ def load_profile(path: Path) -> Profile:
         record=raw["record"],
         cap_usd_per_run=float(cost["cap_usd_per_run"]),
         per_item_events=list(cost.get("events", {}).values()),  # the schema requires events for ppe
+        events=dict(cost.get("events", {})),
         input_defaults=dict(inp.get("defaults", {})),
         aliases=dict(inp["aliases"]),
         map=mapping,

@@ -22,6 +22,8 @@ Do not edit. `widgets cli spec --format md --check <this file>` fails on drift.
 | `profile add` | write a draft profile and its lock from <owner/name> |
 | `profile check` | compare locks with the live Actors (exit 5 on drift) |
 | `profile validate` | offline: profile + lock load and agree, aliases are declared knobs, the record contract exists and covers the map, [filter] require_any names mapped fields (exit 2, or 4/5, on the first invalid; every slug is reported) |
+| `profiles` | every profile and lock together: export them as one document |
+| `profiles export` | offline: write every profile and its lock as one profiles.v1 JSON document, validated against schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on a dirty git tree unless --allow-dirty, mixed record contracts, an invalid profile or map line) |
 | `refresh` | plan, run, fetch and normalize in one step |
 | `run` | run a stored plan under the per-run and monthly caps (a filter that cannot load refuses even a free reuse, exit 7) |
 | `spend` | $ per profile for a month |
@@ -134,6 +136,13 @@ Do not edit. `widgets cli spec --format md --check <this file>` fails on drift.
 |---|---|---|---|
 | `slug` | value |  |  |
 | `--json` | flag |  |  |
+
+### `profiles export`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `--allow-dirty` | flag |  | export although the consumer's git tree is dirty |
+| `--out` | value |  | write the document here, atomically (default stdout) |
 
 ### `refresh`
 

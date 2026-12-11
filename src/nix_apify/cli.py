@@ -11,9 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import jsonschema
-
-from nix_apify import __version__, actor, agents_md, clispec
+from nix_apify import __version__, actor, agents_md, clispec, profiles_export
 from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness, schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
@@ -34,6 +32,7 @@ from nix_apify.runner import (
     settle_month,
     utc_now,
 )
+from nix_apify.schema_errors import violations
 
 DEFAULT_PROG = "nix-apify"
 JSON_MONTHS = 12  # `ledger --json` shows the last 12 months; the text output shows all
@@ -125,6 +124,20 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     )
     pv.add_argument("slugs", nargs="*", metavar="slug")
     pv.add_argument("--json", action="store_true")
+    ps = sub.add_parser("profiles", help="every profile and lock together: export them as one document")
+    pss = ps.add_subparsers(dest="profiles_command", required=True)
+    pe = pss.add_parser(
+        "export",
+        help="offline: write every profile and its lock as one profiles.v1 JSON document, validated against "
+        "schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on a "
+        "dirty git tree unless --allow-dirty, mixed record contracts, an invalid profile or map line)",
+    )
+    pe.add_argument(
+        "--out", type=Path, metavar="PATH", help="write the document here, atomically (default stdout)"
+    )
+    pe.add_argument(
+        "--allow-dirty", action="store_true", help="export although the consumer's git tree is dirty"
+    )
     va = sub.add_parser(
         "validate",
         help="offline: one JSON object on stdin against schemas/<contract>.json "
@@ -454,6 +467,14 @@ def cmd_profile_validate(args: argparse.Namespace, harness: Harness) -> int:
     return first_code
 
 
+def cmd_profiles(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    text = profiles_export.export(args.harness.parent, harness, args.out, args.allow_dirty)
+    if args.out is None:
+        sys.stdout.write(text)
+    return EXIT_OK
+
+
 def cmd_profile(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     actors = args.harness.parent / "actors"
@@ -487,34 +508,6 @@ MAX_VALIDATE_ERRORS = 50
 MAX_VALIDATE_BYTES = 1 << 20  # 1 MiB of stdin (characters read)
 
 
-def _declared(node: Any, names: set[str] | None = None) -> set[str]:
-    """Every property name the schema declares, anywhere (properties under $defs, items, allOf/anyOf/oneOf,
-    then/else...): the allowlist of string path elements a pointer may show."""
-    names = set() if names is None else names
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "properties" and isinstance(value, dict):
-                names.update(value)
-            _declared(value, names)
-    elif isinstance(node, list):
-        for item in node:
-            _declared(item, names)
-    return names
-
-
-def _error_pointers(e: jsonschema.ValidationError, declared: set[str]) -> list[str]:
-    """JSON pointers for one error. A string path element is shown only when the schema declares it, else
-    `*` (a key inside an additionalProperties map is input, possibly a secret); array indices stay. A
-    `required` error names each missing field from the SCHEMA's list (never from the input); an extra key
-    is input too, so `additionalProperties` points at its parent object."""
-    base = [x if isinstance(x, int) else (x if x in declared else "*") for x in e.absolute_path]
-    if e.validator == "required":
-        return [
-            "/" + "/".join(map(str, [*base, name])) for name in e.validator_value if name not in e.instance
-        ]
-    return ["/" + "/".join(map(str, base))]
-
-
 def cmd_validate(args: argparse.Namespace) -> int:
     """Offline, no harness: stdin must be ONE JSON object. Errors print as `<pointer>: <keyword>`, never
     a value from the input (it may be a secret)."""
@@ -531,14 +524,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         raise HarnessError(EXIT_USAGE, "stdin is not one JSON object") from None
     if not isinstance(doc, dict):
         raise HarnessError(EXIT_USAGE, "stdin is not one JSON object")
-    declared = _declared(schema)
-    found = sorted(
-        {
-            (pointer, e.validator)
-            for e in jsonschema.Draft202012Validator(schema).iter_errors(doc)
-            for pointer in _error_pointers(e, declared)
-        }
-    )
+    found = violations(schema, doc)
     if not found:
         print(f"valid {args.contract}")
         return EXIT_OK
@@ -617,6 +603,7 @@ def main(argv: list[str] | None = None) -> int:
             "ledger": cmd_ledger,
             "spend": cmd_spend,
             "profile": cmd_profile,
+            "profiles": cmd_profiles,
             "validate": cmd_validate,
             "cli": cmd_cli,
             "actor": cmd_actor,

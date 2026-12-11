@@ -101,6 +101,7 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify profile add <owner/name>` | read-only | write a draft profile and its lock from a live Actor |
 | `nix-apify profile check [slug…]` | read-only | compare locks with the live Actors (exit 5 on drift) |
 | `nix-apify profile validate [slug…]` | offline | profile + lock + record contract + map, every slug reported |
+| `nix-apify profiles export [--out PATH] [--allow-dirty]` | offline | every profile and lock as one `profiles.v1` JSON document for an external interpreter (exit 2 on a dirty git tree, mixed record contracts or an invalid profile) |
 | `nix-apify validate <contract> -` | offline | one JSON object on stdin against `schemas/<contract>.json` (exit 2 invalid, 1 unknown contract) |
 | `nix-apify plan <slug> --in k=v` | offline | resolve input, project the worst-case cost, write a plan |
 | `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run and monthly caps |

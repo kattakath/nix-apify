@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "profiles.v1",
+  "title": "profiles.v1",
+  "description": "Actor profiles exported from TOML profiles and locks for an external map interpreter. The map lines are nix-apify's map language; the record_schema is the record contract the mapped records must satisfy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "source_commit", "record_schema", "profiles"],
+  "properties": {
+    "version": {"const": "profiles.v1"},
+    "source_commit": {"type": "string", "minLength": 1},
+    "record_schema": {"type": "object"},
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["actor", "build", "record", "cost", "input", "map"],
+        "properties": {
+          "slug": {"type": "string", "minLength": 1},
+          "actor": {"type": "string", "pattern": "^[^/ ]+/[^/ ]+$"},
+          "build": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$"},
+          "record": {"type": "string", "minLength": 1},
+          "cost": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["cap_usd_per_run", "price_tier", "start_usd", "events"],
+            "properties": {
+              "cap_usd_per_run": {"type": "number", "minimum": 0},
+              "price_tier": {"type": "string", "minLength": 1},
+              "start_usd": {"type": "number", "minimum": 0},
+              "events": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["title", "price_usd"],
+                  "properties": {
+                    "title": {"type": "string", "minLength": 1},
+                    "price_usd": {"type": "number", "minimum": 0}
+                  }
+                }
+              }
+            }
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["defaults", "aliases"],
+            "properties": {
+              "defaults": {"type": "object"},
+              "aliases": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
+            }
+          },
+          "map": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+          "drop": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        }
+      }
+    }
+  }
+}
