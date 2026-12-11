@@ -21,6 +21,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 | `refresh` | plan, run, fetch and normalize in one step |
 | `run` | run a stored plan under the per-run and monthly caps |
 | `spend` | $ per profile for a month |
+| `validate` | offline: one JSON object on stdin against schemas/<contract>.json (exit 0 valid, 2 invalid, 1 unknown contract); errors are pointers, never values |
 
 ## Exit codes
 
@@ -130,3 +131,10 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 |---|---|---|---|
 | `--json` | flag |  |  |
 | `--month` | value |  |  |
+
+### `validate`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `contract` | value |  | e.g. profile_review.v1 |
+| `file` | `-` |  | `-`: read the object from stdin |

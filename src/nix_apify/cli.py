@@ -6,14 +6,17 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
+import jsonschema
+
 from nix_apify import __version__, agents_md, clispec
 from nix_apify.api import ApifyApi, api_base_from_env
-from nix_apify.config import Harness, load_harness
-from nix_apify.errors import EXIT_DRIFT, EXIT_OK, EXIT_USAGE, HarnessError
+from nix_apify.config import Harness, load_harness, schema_path
+from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
 from nix_apify.ledger import Ledger
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
@@ -83,6 +86,13 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     )
     pv.add_argument("slugs", nargs="*", metavar="slug")
     pv.add_argument("--json", action="store_true")
+    va = sub.add_parser(
+        "validate",
+        help="offline: one JSON object on stdin against schemas/<contract>.json "
+        "(exit 0 valid, 2 invalid, 1 unknown contract); errors are pointers, never values",
+    )
+    va.add_argument("contract", help="e.g. profile_review.v1")
+    va.add_argument("file", choices=["-"], help="`-`: read the object from stdin")
     cl = sub.add_parser("cli", help="this CLI described: the command and flag tree (offline)")
     cls = cl.add_subparsers(dest="cli_command", required=True)
     cs = cls.add_parser("spec", help="every command, argument and exit code; md renders docs/cli.md")
@@ -347,6 +357,37 @@ def cmd_profile(args: argparse.Namespace) -> int:
     return EXIT_DRIFT if drifted else EXIT_OK
 
 
+_CONTRACT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+MAX_VALIDATE_ERRORS = 50
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    """Offline, no harness: stdin must be ONE JSON object. Errors print as `<pointer>: <keyword>`, never
+    a value from the input (it may be a secret)."""
+    path = schema_path(f"{args.contract}.json") if _CONTRACT_NAME.fullmatch(args.contract) else None
+    if path is None or not path.is_file():
+        raise HarnessError(EXIT_FAILURE, f"unknown contract: {args.contract}")
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        doc = json.loads(sys.stdin.read())
+    except (ValueError, RecursionError):  # JSONDecodeError and bad UTF-8 are ValueErrors
+        raise HarnessError(EXIT_USAGE, "stdin is not one JSON object") from None
+    if not isinstance(doc, dict):
+        raise HarnessError(EXIT_USAGE, "stdin is not one JSON object")
+    found = sorted(
+        ("/" + "/".join(str(x) for x in e.absolute_path), e.validator)
+        for e in jsonschema.Draft202012Validator(schema).iter_errors(doc)
+    )
+    if not found:
+        print(f"valid {args.contract}")
+        return EXIT_OK
+    for pointer, keyword in found[:MAX_VALIDATE_ERRORS]:
+        print(f"{pointer}: {keyword}", file=sys.stderr)
+    if len(found) > MAX_VALIDATE_ERRORS:
+        print(f"... {len(found) - MAX_VALIDATE_ERRORS} more", file=sys.stderr)
+    return EXIT_USAGE
+
+
 def _harness_path(argv: list[str] | None) -> Path:
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--harness", type=Path, default=Path("harness.toml"))
@@ -396,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
             "ledger": cmd_ledger,
             "spend": cmd_spend,
             "profile": cmd_profile,
+            "validate": cmd_validate,
             "cli": cmd_cli,
             "claude-md": cmd_claude_md,
         }.get(command or "")

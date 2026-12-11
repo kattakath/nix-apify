@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kattakath/nix-apify/schemas/profile_review.v1.json",
+  "title": "profile_review.v1",
+  "description": "A reviewer's verdict on a draft Actor profile: what the map covers, what it leaves out, which knobs are aliased or unsupported, the risks, and whether the profile is ready or needs the operator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "slug",
+    "actor",
+    "build",
+    "mapped_fields",
+    "unmapped_output_fields",
+    "dropped",
+    "knobs_aliased",
+    "knobs_unsupported",
+    "risks",
+    "verdict"
+  ],
+  "properties": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "actor": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
+    "build": { "type": "string", "pattern": "^\\d+\\.\\d+(\\.\\d+)?$" },
+    "mapped_fields": { "type": "array", "items": { "type": "string" } },
+    "unmapped_output_fields": { "type": "array", "items": { "type": "string" } },
+    "dropped": { "type": "array", "items": { "type": "string" } },
+    "knobs_aliased": { "type": "array", "items": { "type": "string" } },
+    "knobs_unsupported": { "type": "array", "items": { "type": "string" } },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "verdict": { "enum": ["ready", "needs-operator"] }
+  }
+}
