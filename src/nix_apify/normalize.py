@@ -26,6 +26,7 @@ class NormalizeResult:
     rejected: dict[str, int]
     records_path: Path
     rejects_path: Path
+    filtered: bool = True
 
 
 def _read_rows(raw_path: Path) -> list[Any]:
@@ -134,16 +135,21 @@ def normalize(
     run: RunContext,
     out_dir: Path | None = None,
     run_id: str | None = None,
+    filtered: bool = True,
 ) -> NormalizeResult:
     """`run` carries the run's id and finish time: `@run.*`, `@actor.*` and `relative_ago`'s base. The same
-    raw rows and run give byte-identical records and rejects, whatever the wall clock says."""
+    raw rows and run give byte-identical records and rejects, whatever the wall clock says.
+    `filtered=False` skips the `[filter]` hook and the `require_any` hold (no preflight, no import, no call) and
+    writes to `records-unfiltered/` and `rejects-unfiltered/`, so ungated rows never sit beside gated ones."""
     raw_path = Path(raw_path)
     run_id = run_id or raw_path.stem
     out_dir = Path(out_dir) if out_dir is not None else harness.data_root()
-    records_path = out_dir / "records" / profile.record / profile.slug / f"{run_id}.jsonl"
-    rejects_path = out_dir / "rejects" / profile.record / profile.slug / f"{run_id}.jsonl"
+    suffix = "" if filtered else "-unfiltered"
+    records_path = out_dir / f"records{suffix}" / profile.record / profile.slug / f"{run_id}.jsonl"
+    rejects_path = out_dir / f"rejects{suffix}" / profile.record / profile.slug / f"{run_id}.jsonl"
 
-    flt = preflight(harness, profile)  # before any row is read or anything published
+    # before any row is read or anything published; --no-filter never loads the filter
+    flt = preflight(harness, profile) if filtered else None
     try:
         jsonschema.Draft202012Validator.check_schema(contract)
     except jsonschema.SchemaError:
@@ -181,7 +187,9 @@ def normalize(
         if failed:
             reject(i, f"transform:{failed}", [], record)
             continue
-        if held(record, harness):  # no safety metadata at all: rejected like a filter rule, filter not called
+        if filtered and held(
+            record, harness
+        ):  # no safety metadata at all: rejected like a filter rule, filter not called
             reject(i, "filter", [harness.require_rule], record)
             continue
         if flt:
@@ -204,10 +212,10 @@ def normalize(
             (records_path, records),  # records last: the commit marker
         ]
     )
-    return NormalizeResult(len(records), counts, records_path, rejects_path)
+    return NormalizeResult(len(records), counts, records_path, rejects_path, filtered)
 
 
-def normalize_run(harness, root: Path, run_id: str) -> NormalizeResult:
+def normalize_run(harness, root: Path, run_id: str, *, filtered: bool = True) -> NormalizeResult:
     """Locate the run's raw file under $DATA/raw/*/, load its profile + record contract, normalize."""
     validate_run_id(run_id)
     matches = sorted(harness.data_root().glob(f"raw/*/{run_id}.jsonl"))
@@ -217,4 +225,4 @@ def normalize_run(harness, root: Path, run_id: str) -> NormalizeResult:
     profile = load_profile(root / "actors" / f"{raw.parent.name}.toml")
     contract = load_contract(root, profile.record)
     run = read_run_context(raw, run_id, profile.slug)
-    return normalize(raw, profile, harness, contract, run=run, run_id=run_id)
+    return normalize(raw, profile, harness, contract, run=run, run_id=run_id, filtered=filtered)

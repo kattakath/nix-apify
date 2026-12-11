@@ -54,6 +54,14 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         help="map, filter and validate a run's raw rows (offline; the run's fetched context, never the clock)",
     )
     n.add_argument("run_id")
+    n.add_argument(
+        "--no-filter",
+        action="store_true",
+        help="skip the [filter] hook and the require_any hold; write ungated records to "
+        "$DATA/records-unfiltered/ (rejects-unfiltered/), never to records/. Map, drop, transforms and "
+        "the contract still apply. Bypasses the consumer's safety hook by design",
+    )
+    n.add_argument("--json", action="store_true")
     pl = sub.add_parser("plan", help="resolve input, project worst-case cost, write a plan file (offline)")
     pl.add_argument("slug")
     pl.add_argument("--in", dest="knobs", action="append", default=[], metavar="K=V")
@@ -380,7 +388,20 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
 def cmd_normalize(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
-    res = normalize_run(harness, args.harness.parent, args.run_id)
+    res = normalize_run(harness, args.harness.parent, args.run_id, filtered=not args.no_filter)
+    if args.json:
+        summary: dict[str, Any] = {
+            "kept": res.kept,
+            "rejected": res.rejected,
+            "records": str(res.records_path),
+            "rejects": str(res.rejects_path),
+        }
+        if not res.filtered:
+            summary["unfiltered"] = True
+        print(json.dumps(summary, sort_keys=True))
+        return EXIT_OK
+    if not res.filtered:
+        print("UNFILTERED")
     print(f"kept: {res.kept}")
     for reason, n in sorted(res.rejected.items()):
         print(f"rejected {reason}: {n}")

@@ -87,6 +87,8 @@ Do not edit. `nix-apify cli spec --format md --check <this file>` fails on drift
 | Argument | Value | Default | Help |
 |---|---|---|---|
 | `run_id` | value |  |  |
+| `--json` | flag |  |  |
+| `--no-filter` | flag |  | skip the [filter] hook and the require_any hold; write ungated records to $DATA/records-unfiltered/ (rejects-unfiltered/), never to records/. Map, drop, transforms and the contract still apply. Bypasses the consumer's safety hook by design |
 
 ### `plan`
 

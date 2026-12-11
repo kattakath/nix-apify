@@ -105,7 +105,7 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify plan <slug> --in k=v` | offline | resolve input, project the worst-case cost, write a plan |
 | `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run and monthly caps |
 | `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl`, its run context (finish time) to `<run-id>.run.json` |
-| `nix-apify normalize <run-id>` | offline | map, filter and validate the raw rows into records + rejects (an optional `[filter] require_any` hold rejects a row with none of the listed fields before the filter sees it); same raw + run context → same bytes |
+| `nix-apify normalize [--no-filter] <run-id>` | offline | map, filter and validate the raw rows into records + rejects (an optional `[filter] require_any` hold rejects a row with none of the listed fields before the filter sees it); same raw + run context → same bytes; `--no-filter` skips the filter and the hold and writes to `records-unfiltered/` and `rejects-unfiltered/` (first output line `UNFILTERED`), never to `records/` |
 | `nix-apify refresh <slug>` | **paid** | plan, run, fetch and normalize in one step |
 | `nix-apify ledger [reconcile\|resolve]` | offline / read-only | month totals, open runs; close or resolve them, and settle this month's charges |
 | `nix-apify spend [--month YYYY-MM]` | offline | dollars per profile for a month |
