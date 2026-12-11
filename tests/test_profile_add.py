@@ -246,3 +246,46 @@ def test_cli_add_then_check(stub_api, tmp_path, example_harness, monkeypatch, ca
     assert "drift: input_schema" in capsys.readouterr().out
     assert cli.main(["--harness", str(harness), "profile", "check", "--json"]) == EXIT_DRIFT
     assert len(capsys.readouterr().out.encode()) <= 1024
+
+
+def test_build_fixture_as_served_yields_output_fields_and_map_todos(stub_api, api, tmp_path):
+    toml_path, lock_path = _added(stub_api, api, tmp_path, build=fixture("build.json"))
+    assert json.loads(lock_path.read_text())["output_fields"] == ["id", "name"]
+    text = toml_path.read_text()
+    assert '"id" = "id"' in text and '# TODO "name"' in text
+    assert load_profile(toml_path).map == {"id": "id"}
+
+
+def test_pinned_build_gone_is_build_drift(stub_api, api, tmp_path):
+    _wire(stub_api)  # served to `add`
+    gone = {"error": {"type": "record-not-found", "message": "gone"}}
+    stub_api.register("GET", BUILD_PATH, gone, status=404)  # served to `check`
+    add(NAME, tmp_path, KNOBS, api, now=NOW)
+    assert check("widget-finder", tmp_path, api, now=NOW).changed == ["build"]
+
+
+def test_check_without_locks_needs_no_token(tmp_path, example_harness, monkeypatch, capsys):
+    harness = _consumer(tmp_path, example_harness)
+    monkeypatch.delenv("APIFY_TOKEN", raising=False)
+    assert cli.main(["--harness", str(harness), "profile", "check"]) == 0
+    assert "no locks found" in capsys.readouterr().out
+
+
+HOSTILE = 'ev"il\n]\n[cost]'
+
+
+def test_hostile_remote_text_round_trips_as_literal(stub_api, api, tmp_path):
+    actor = _events(fixture("actor.json"), {HOSTILE: _flat(0.001)})
+    dataset = {"properties": {HOSTILE: {}, "id": {}}}
+    toml_path, _ = _added(stub_api, api, tmp_path, actor=actor, build=_build(dataset))
+    profile = load_profile(toml_path)
+    assert profile.per_item_events == [HOSTILE]
+    assert list(profile.map) == ["id"] and profile.cap_usd_per_run == 0.50
+
+
+def test_lone_surrogate_name_exits_2_and_writes_nothing(stub_api, api, tmp_path):
+    actor = _events(fixture("actor.json"), {"\ud800": _flat(0.001)})
+    with pytest.raises(HarnessError) as e:
+        _added(stub_api, api, tmp_path, actor=actor)
+    assert e.value.code == EXIT_USAGE
+    assert list(tmp_path.iterdir()) == []

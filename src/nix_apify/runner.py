@@ -63,7 +63,7 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _ts(moment: datetime) -> str:
+def ts(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -90,11 +90,11 @@ def revalidate_plan(plan: Plan, profile: Profile, lock: Lock) -> Plan:
 
 
 # --- live price check (R29) --------------------------------------------------------------
-def _current_pricing(actor: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+def current_pricing(actor: dict[str, Any], now: datetime) -> dict[str, Any] | None:
     infos = [p for p in actor.get("pricingInfos") or [] if isinstance(p, dict)]
     if not infos:
         return None
-    stamp = _ts(now)
+    stamp = ts(now)
 
     def started(p: dict[str, Any]) -> str:
         return str(p.get("startedAt") or "")
@@ -105,7 +105,7 @@ def _current_pricing(actor: dict[str, Any], now: datetime) -> dict[str, Any] | N
 
 def check_live_prices(api: ApifyApi, profile: Profile, lock: Lock, now: datetime) -> None:
     actor = api.actor(lock.actor)
-    pricing = _current_pricing(actor, now)
+    pricing = current_pricing(actor, now)
     if pricing is None or pricing.get("pricingModel") != PPE:
         raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live pricing model is not {PPE}")
     live = (pricing.get("pricingPerEvent") or {}).get("actorChargeEvents") or {}
@@ -144,7 +144,7 @@ def _finished_entry(run: dict[str, Any], run_id: str, now: datetime) -> dict[str
     dataset = run.get("defaultDatasetId")
     return {
         "event": "finished",
-        "ts": _ts(now),
+        "ts": ts(now),
         "run_id": run_id,
         "status": run["status"],
         "charged_usd": _usd(run.get("usageTotalUsd")),
@@ -213,7 +213,7 @@ def run(
         ledger.append(  # write-ahead: a lost response or a crash still counts the run (R30)
             {
                 "event": "starting",
-                "ts": _ts(now()),
+                "ts": ts(now()),
                 "intent_id": intent_id,
                 "slug": plan.slug,
                 "plan_hash": plan.plan_hash,
@@ -228,7 +228,7 @@ def run(
             )
         except HarnessError as err:
             if err.unprocessed:  # provably rejected before any run existed
-                ledger.append({"event": "cancelled", "ts": _ts(now()), "intent_id": intent_id})
+                ledger.append({"event": "cancelled", "ts": ts(now()), "intent_id": intent_id})
                 raise
             raise _unknown(intent_id, err.msg) from None
         try:
@@ -236,7 +236,7 @@ def run(
             ledger.append(
                 {
                     "event": "started",
-                    "ts": _ts(now()),
+                    "ts": ts(now()),
                     "intent_id": intent_id,
                     "slug": plan.slug,
                     "plan_hash": plan.plan_hash,
@@ -344,7 +344,7 @@ def resolve_intent(
             raise HarnessError(EXIT_USAGE, f"intent {intent_id} is not open")
         start = intent["starting"]
         if run_id is None:
-            ledger.append({"event": "cancelled", "ts": _ts(now()), "intent_id": intent_id})
+            ledger.append({"event": "cancelled", "ts": ts(now()), "intent_id": intent_id})
             return
         if run_id in _runs:
             raise HarnessError(EXIT_USAGE, f"run {run_id} is already in the ledger")

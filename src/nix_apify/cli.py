@@ -269,15 +269,18 @@ def cmd_normalize(args: argparse.Namespace) -> int:
 def cmd_profile(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     actors = args.harness.parent / "actors"
+    if args.profile_command == "check":
+        slugs = [_slug(s) for s in args.slugs] or sorted(
+            p.name.removesuffix(".lock.json") for p in actors.glob("*.lock.json")
+        )
+        if not slugs:  # nothing to check: no network, so no token needed
+            return _emit(args, {"checked": 0, "drift": {}, "drift_total": 0}, ["no locks found"])
     api = _api(harness)
     if args.profile_command == "add":
         toml_path, lock_path = profile_add(args.actor, actors, harness.knobs, api)
         slug = toml_path.stem
         summary = {"slug": slug, "profile": str(toml_path), "lock": str(lock_path)}
         return _emit(args, summary, [f"slug: {slug}", f"profile: {toml_path}", f"lock: {lock_path}"])
-    slugs = [_slug(s) for s in args.slugs] or sorted(
-        p.name.removesuffix(".lock.json") for p in actors.glob("*.lock.json")
-    )
     drifted = {slug: profile_check(slug, actors, api).changed for slug in slugs}
     drifted = {k: v for k, v in drifted.items() if v}
     shown: dict[str, list[str]] = {}
@@ -287,7 +290,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
         shown[slug] = fields
     summary = {"checked": len(slugs), "drift": shown, "drift_total": len(drifted)}
     lines = [f"{s}: drift: {', '.join(drifted[s])}" if s in drifted else f"{s}: ok" for s in slugs]
-    _emit(args, summary, lines or ["no locks found"])
+    _emit(args, summary, lines)
     return EXIT_DRIFT if drifted else EXIT_OK
 
 

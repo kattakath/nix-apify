@@ -22,7 +22,7 @@ from nix_apify.api import ApifyApi, input_schema_of
 from nix_apify.errors import EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.plan import PPE
 from nix_apify.profile import Lock, load_lock, load_profile, validate_against_lock
-from nix_apify.runner import START_EVENTS, _current_pricing, _ts, utc_now
+from nix_apify.runner import START_EVENTS, current_pricing, ts, utc_now
 
 DEFAULT_START_PRICE = Decimal("0.00005")  # documented apify-actor-start default (api-shapes.md section 2)
 DEFAULT_CAP_USD = "0.50"
@@ -53,9 +53,10 @@ def _dataset_schema(build: dict[str, Any]) -> dict[str, Any]:
 
 def _output_fields(dataset: dict[str, Any]) -> list[str]:
     fields = dataset.get("fields")
-    props = fields.get("properties") if isinstance(fields, dict) else None
-    if isinstance(props, dict) and props:
-        return [str(k) for k in props]
+    # documented build shape (top-level properties) first, then the dataset-schema spec's fields.properties
+    for props in (dataset.get("properties"), fields.get("properties") if isinstance(fields, dict) else None):
+        if isinstance(props, dict) and props:
+            return [str(k) for k in props]
     found: list[str] = []
     views = dataset.get("views")
     for view in views.values() if isinstance(views, dict) else []:
@@ -91,7 +92,7 @@ def _live_pricing(
     actor: dict[str, Any], now: datetime
 ) -> tuple[str | None, dict[str, Decimal | None], Decimal | None]:
     """(model, per-item event prices with None for tiered, start fee) of the current pricingInfo."""
-    pricing = _current_pricing(actor, now)
+    pricing = current_pricing(actor, now)
     if pricing is None:
         return None, {}, None
     charge = (pricing.get("pricingPerEvent") or {}).get("actorChargeEvents")
@@ -214,7 +215,7 @@ def add(
         "output_schema_sha256": _canonical_hash(dataset),
         "input_schema": input_schema,
         "output_fields": fields,
-        "locked_at": _ts(now),
+        "locked_at": ts(now),
     }
     properties = input_schema.get("properties")
     aliases = _guess_aliases(knobs, set(properties) if isinstance(properties, dict) else set())
@@ -253,11 +254,17 @@ def check(slug: str, actors_dir: Path, api: ApifyApi, now: datetime | None = Non
     if not isinstance(latest, dict) or str(latest.get("buildNumber")) != lock.build_number:
         changed.add("build")
 
-    pinned = api.build(lock.build_id)
-    if _canonical_hash(input_schema_of(pinned)) != lock.input_schema_sha256:
-        changed.add("input_schema")
-    if _canonical_hash(_dataset_schema(pinned)) != lock.output_schema_sha256:
-        changed.add("output_schema")
+    try:
+        pinned = api.build(lock.build_id)
+    except HarnessError as exc:
+        if "HTTP 404" not in exc.msg:
+            raise
+        changed.add("build")  # the pinned build is gone: the lock can no longer be used
+    else:
+        if _canonical_hash(input_schema_of(pinned)) != lock.input_schema_sha256:
+            changed.add("input_schema")
+        if _canonical_hash(_dataset_schema(pinned)) != lock.output_schema_sha256:
+            changed.add("output_schema")
 
     model, events, start_fee = _live_pricing(actor, now)
     if model != lock.pricing_model:
