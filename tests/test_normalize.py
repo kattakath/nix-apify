@@ -9,6 +9,7 @@ from nix_apify.errors import EXIT_FILTER, EXIT_USAGE, HarnessError
 from nix_apify.filter import FilterDecision, load_filter
 from nix_apify.normalize import normalize
 from nix_apify.profile import Profile
+from nix_apify.transforms import RunContext
 
 FIX = Path(__file__).parent / "fixtures"
 # the ONE widget contract: the example consumer's (the template's copy is cmp-checked in flake.nix)
@@ -38,12 +39,16 @@ class H:
         self.tmp = tmp
 
 
+def ctx(run_id="run1"):
+    return RunContext(run_id=run_id, observed_at="2026-12-11T12:01:00Z", slug="widget-finder")
+
+
 def run(tmp_path, entry=None, run_id="run1"):
     raw = tmp_path / "raw.jsonl"
     shutil.copy(FIX / "raw" / "widgets.jsonl", raw)
     out = tmp_path / "out"
     h = H(tmp_path, entry, [FIX])
-    return normalize(raw, make_profile(), h, CONTRACT, out_dir=out, run_id=run_id), out
+    return normalize(raw, make_profile(), h, CONTRACT, out_dir=out, run_id=run_id, run=ctx(run_id)), out
 
 
 def lines(p):
@@ -72,7 +77,7 @@ def _norm_rows(tmp_path, rows_text, profile, contract=None, out="o"):
     raw = tmp_path / "rr.jsonl"
     raw.write_text(rows_text, encoding="utf-8")
     return normalize(raw, profile, H(tmp_path, None), contract or {"type": "object"},
-                     out_dir=tmp_path / out, run_id="x")  # fmt: skip
+                     out_dir=tmp_path / out, run_id="x", run=ctx("x"))  # fmt: skip
 
 
 def test_dropped_source_path_unreachable_by_whole_object_map(tmp_path):
@@ -227,6 +232,11 @@ def test_cli_normalize_stdout_has_no_rows(tmp_path, monkeypatch, capsys):
          "weightGrams": "5", "isInStock": "yes"},
     ]  # fmt: skip
     (data / "raw" / "widget-finder" / "r1.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    (data / "raw" / "widget-finder" / "r1.run.json").write_text(
+        json.dumps(
+            {"id": "r1", "finished_at": "2026-12-11T12:01:00Z", "act_id": "a", "build_number": "1.2.3"}
+        )
+    )
     monkeypatch.setenv("EXAMPLE_DATA", str(data))
     monkeypatch.setenv("EXAMPLE_STATE", str(tmp_path / "state"))
     rc = cli.main(["--harness", str(consumer / "harness.toml"), "normalize", "r1"])

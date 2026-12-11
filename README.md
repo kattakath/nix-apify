@@ -27,8 +27,10 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   re-checks the live Actor's id and prices before it starts.
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
   fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
-  `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` whose arms are full pipelines, `const(x)`).
-  The example consumer proves it: three synthetic Actors with different shapes normalize to one contract
+  `list`, `lower`, `first`, `str`, `coalesce(a|t,b)` whose arms are full pipelines, `const(x)`), and
+  besides raw paths it may read the run itself: `@run.observed_at` (its finish time, also the base of
+  `relative_ago`), `@run.id`, `@actor.slug`. The example consumer proves it: three synthetic
+  Actors with different shapes normalize to one contract
   ([examples/example_consumer](examples/example_consumer), `tests/test_agnostic.py`).
 - **No data in any repository.** Raw rows, records and rejects live under `$<data_env>`; the spend
   ledger and plans under `$<state_env>`. The CLI prints counts, dollars and paths, never rows.
@@ -84,8 +86,8 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify validate <contract> -` | offline | one JSON object on stdin against `schemas/<contract>.json` (exit 2 invalid, 1 unknown contract) |
 | `nix-apify plan <slug> --in k=v` | offline | resolve input, project the worst-case cost, write a plan |
 | `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run and monthly caps |
-| `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl` |
-| `nix-apify normalize <run-id>` | offline | map, filter and validate the raw rows into records + rejects |
+| `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl`, its run context (finish time) to `<run-id>.run.json` |
+| `nix-apify normalize <run-id>` | offline | map, filter and validate the raw rows into records + rejects; same raw + run context → same bytes |
 | `nix-apify refresh <slug>` | **paid** | plan, run, fetch and normalize in one step |
 | `nix-apify ledger [reconcile\|resolve]` | offline / read-only | month totals, open runs; close or resolve them |
 | `nix-apify spend [--month YYYY-MM]` | offline | dollars per profile for a month |

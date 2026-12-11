@@ -58,11 +58,20 @@ def test_relative_ago():
         f("someday", now=NOW)
 
 
-def test_relative_ago_uses_module_clock(monkeypatch):
-    from nix_apify import transforms
+def test_relative_ago_never_reads_the_clock():
+    """No base, no answer: the wall clock is never a fallback."""
+    with pytest.raises(TransformError):
+        TRANSFORMS["relative_ago"]("1 day ago")
+    with pytest.raises(TransformError):
+        apply("t|relative_ago", {"t": "1 day ago"})
 
-    monkeypatch.setattr(transforms, "_now", lambda: NOW)
-    assert TRANSFORMS["relative_ago"]("1 day ago") == "2026-12-10T00:00:00Z"
+
+def test_relative_ago_is_based_on_the_run():
+    from nix_apify.transforms import RunContext
+
+    ctx = RunContext(run_id="wdgRun1", observed_at="2026-12-11T00:00:00Z", slug="widget-finder")
+    assert apply("t|relative_ago", {"t": "1 day ago"}, ctx) == "2026-12-10T00:00:00Z"
+    assert apply("coalesce(iso|iso8601, t|relative_ago)", {"t": "2 hours ago"}, ctx) == "2026-12-10T22:00:00Z"
 
 
 def test_minutes_to_s():
@@ -120,8 +129,11 @@ def test_nonfinite_rejected():
 
 
 def test_apply_never_leaks_raw_exceptions():
+    from nix_apify.transforms import RunContext
+
+    ctx = RunContext(run_id="r", observed_at="2026-12-11T00:00:00Z", slug="s")
     with pytest.raises(TransformError):
-        apply("a|relative_ago", {"a": "99999999999 years ago"})
+        apply("a|relative_ago", {"a": "99999999999 years ago"}, ctx)
     with pytest.raises(TransformError):
         apply("a|minutes_to_s", {"a": 1e308})
     with pytest.raises(TransformError):
@@ -216,3 +228,43 @@ def test_coalesce_source_paths_cover_every_arm():
     from nix_apify.transforms import source_paths
 
     assert source_paths("coalesce(a|int, coalesce(b.c, const(z)), d|lower)") == ["a", "b.c", "d"]
+
+
+# ---- run-context sources: @run.observed_at, @run.id, @actor.slug ----
+def _ctx():
+    from nix_apify.transforms import RunContext
+
+    return RunContext(run_id="wdgRun000000001", observed_at="2026-12-11T12:01:00Z", slug="widget-finder")
+
+
+def test_run_context_sources():
+    item = {"@run": {"id": "from-the-row"}}  # a raw key never shadows the reserved name
+    assert apply("@run.observed_at", item, _ctx()) == "2026-12-11T12:01:00Z"
+    assert apply("@run.id", item, _ctx()) == "wdgRun000000001"
+    assert apply("@actor.slug", item, _ctx()) == "widget-finder"
+    assert apply("@actor.slug|lower|list", item, _ctx()) == ["widget-finder"]
+    assert apply("coalesce(madeIso|iso8601, @run.observed_at)", {}, _ctx()) == "2026-12-11T12:01:00Z"
+    assert apply("coalesce(madeIso|iso8601, @run.observed_at)", {"madeIso": "2026-01-01"}, _ctx()) == (
+        "2026-01-01T00:00:00Z"
+    )
+
+
+def test_run_context_source_without_a_context_is_an_error():
+    with pytest.raises(TransformError):
+        apply("@run.id", {})
+
+
+@pytest.mark.parametrize("bad", ["@run", "@run.nope", "@run.id.x", "@actor", "@actor.name", "@other.x", "@",
+                                 "coalesce(a, @run.bogus)", "@run.id|nope"])  # fmt: skip
+def test_reserved_at_names_refused(bad):
+    from nix_apify.transforms import validate_spec
+
+    with pytest.raises(TransformError):
+        validate_spec(bad)
+
+
+def test_run_context_sources_are_not_raw_paths():
+    from nix_apify.transforms import source_paths
+
+    assert source_paths("@run.observed_at|iso8601") == []
+    assert source_paths("coalesce(a, @run.id, @actor.slug)") == ["a"]

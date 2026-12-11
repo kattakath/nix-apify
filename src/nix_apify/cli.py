@@ -39,7 +39,10 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         help="consumer harness.toml (default ./harness.toml)",
     )
     sub = p.add_subparsers(dest="command")
-    n = sub.add_parser("normalize", help="map, filter and validate a run's raw rows (offline)")
+    n = sub.add_parser(
+        "normalize",
+        help="map, filter and validate a run's raw rows (offline; the run's fetched context, never the clock)",
+    )
     n.add_argument("run_id")
     pl = sub.add_parser("plan", help="resolve input, project worst-case cost, write a plan file (offline)")
     pl.add_argument("slug")
@@ -49,7 +52,11 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     r.add_argument("--plan-hash", required=True)
     r.add_argument("--fresh", action="store_true", help="ignore a prior successful run of this plan")
     r.add_argument("--json", action="store_true")
-    f = sub.add_parser("fetch", help="download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl")
+    f = sub.add_parser(
+        "fetch",
+        help="download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl, and its run context "
+        "(finishedAt, read by normalize) to <run-id>.run.json",
+    )
     f.add_argument("run_id")
     f.add_argument("--json", action="store_true")
     rf = sub.add_parser("refresh", help="plan, run, fetch and normalize in one step")

@@ -16,8 +16,32 @@ class TransformError(ValueError):
     """A value could not be transformed; the row is rejected as `transform:<field>`."""
 
 
-def _now() -> datetime:
-    return datetime.now(UTC)
+_CANONICAL_TS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+@dataclass(frozen=True)
+class RunContext:
+    """What a map may read besides the raw item: the run that produced it (never the wall clock)."""
+
+    run_id: str
+    observed_at: str  # the run's finishedAt, UTC `YYYY-MM-DDTHH:MM:SSZ`
+    slug: str
+
+    def __post_init__(self) -> None:
+        if not _CANONICAL_TS.fullmatch(self.observed_at):
+            raise ValueError("observed_at must be UTC YYYY-MM-DDTHH:MM:SSZ")
+
+    @property
+    def base(self) -> datetime:
+        return datetime.fromisoformat(self.observed_at)
+
+
+# reserved source names: a source starting with `@` must be one of these (anything else is refused at load)
+CONTEXT_SOURCES: dict[str, Callable[[RunContext], str]] = {
+    "@run.observed_at": lambda r: r.observed_at,
+    "@run.id": lambda r: r.run_id,
+    "@actor.slug": lambda r: r.slug,
+}
 
 
 def _int(v: Any) -> int:
@@ -99,10 +123,13 @@ _AGO = re.compile(r"^(\d+|an?)\s+(second|minute|hour|day|week|month|year)s?\s+ag
 
 
 def _relative_ago(v: Any, now: datetime | None = None) -> str:
+    """`now` is the run's finish time (RunContext.base); there is no wall-clock fallback."""
+    if now is None:
+        raise TransformError("relative_ago: no run time to count back from")
     if not isinstance(v, str):
         raise TransformError("relative_ago: not a string")
     s = v.strip().lower()
-    base = now if now is not None else _now()
+    base = now
     if s == "yesterday":
         return _fmt(base - timedelta(days=1))
     m = _AGO.match(s)
@@ -218,8 +245,8 @@ _VALUE_TRANSFORMS = {k for k in TRANSFORMS if k not in ("coalesce", "const")}
 
 @dataclass(frozen=True)
 class Spec:
-    kind: str  # "path" | "coalesce" | "const"
-    args: tuple[str, ...]  # path: (path,); const: (literal,); coalesce: ()
+    kind: str  # "path" | "context" | "coalesce" | "const"
+    args: tuple[str, ...]  # path: (path,); context: (@name,); const: (literal,); coalesce: ()
     chain: tuple[str, ...]
     arms: tuple[Spec, ...] = ()  # coalesce: each arm is a full spec (source + its own pipeline)
 
@@ -280,9 +307,15 @@ def parse_spec(spec: str) -> Spec:
     else:
         head, *chain = text.split("|")
         kind, args = "path", (head.strip(),)
-        if "(" in head or ")" in head or not args[0]:
+        if args[0].startswith("@"):
+            if args[0] not in CONTEXT_SOURCES:
+                raise TransformError(
+                    f"reserved source {args[0]!r}: `@` names are {', '.join(CONTEXT_SOURCES)}"
+                )
+            kind = "context"
+        elif "(" in head or ")" in head or not args[0]:
             raise TransformError(f"malformed source {head.strip()!r}")
-        if not all(args[0].split(".")):
+        elif not all(args[0].split(".")):
             raise TransformError(f"malformed source path {head.strip()!r}")
     names = tuple(c.strip() for c in chain)
     for name in names:
@@ -302,7 +335,8 @@ def _paths(s: Spec) -> list[str]:
 
 
 def source_paths(spec: str) -> list[str]:
-    """The raw-item paths a spec reads, every coalesce arm included (const reads none)."""
+    """The raw-item paths a spec reads, every coalesce arm included (const and `@run.*`/`@actor.*`
+    read none)."""
     return _paths(parse_spec(spec))
 
 
@@ -323,33 +357,41 @@ def delete_path(item: Any, path: str) -> None:
         cur[int(last)] = None
 
 
-def apply(spec: str, item: dict) -> Any:
-    """Evaluate a spec against a raw item. None short-circuits the transforms.
+def apply(spec: str, item: dict, run: RunContext | None = None) -> Any:
+    """Evaluate a spec against a raw item and the run it came from. None short-circuits the transforms.
+    Without a run, `@run.*`/`@actor.*` and `relative_ago` are errors (never the wall clock).
 
     Every failure is a TransformError; no raw ValueError/OverflowError/TypeError escapes.
     """
     s = parse_spec(spec)
     try:
-        return _evaluate(s, item)
+        return _evaluate(s, item, run)
     except TransformError:
         raise
     except (ValueError, OverflowError, TypeError, ArithmeticError) as e:
         raise TransformError(f"{type(e).__name__}") from None
 
 
-def _evaluate(s: Spec, item: dict) -> Any:
+def _evaluate(s: Spec, item: dict, run: RunContext | None) -> Any:
     if s.kind == "const":
         value = _const(s.args[0])
     elif s.kind == "coalesce":  # the first arm whose whole pipeline yields non-null; an arm's error rejects
         value = None
         for arm in s.arms:
-            value = _evaluate(arm, item)
+            value = _evaluate(arm, item, run)
             if value is not None:
                 break
+    elif s.kind == "context":
+        if run is None:
+            raise TransformError(f"{s.args[0]}: no run context")
+        value = CONTEXT_SOURCES[s.args[0]](run)
     else:
         value = get_path(item, s.args[0])
     for name in s.chain:
         if value is None:
             return None
-        value = TRANSFORMS[name](value)
+        if name == "relative_ago":
+            value = _relative_ago(value, now=run.base if run is not None else None)
+        else:
+            value = TRANSFORMS[name](value)
     return value

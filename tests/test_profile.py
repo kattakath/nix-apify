@@ -238,3 +238,20 @@ def test_coalesce_arm_pipeline_reading_a_dropped_path_refused(tmp_path):
     with pytest.raises(HarnessError) as e:
         load_profile(path)
     assert e.value.code == EXIT_USAGE and "drop" in e.value.msg
+
+
+@pytest.mark.parametrize("spec", ["@run.nope", "coalesce(a, @actor.name)", "@finishedAt"])
+def test_unreserved_at_source_refused_at_load(tmp_path, spec):
+    with pytest.raises(HarnessError) as e:
+        load_profile(_profile_with_map(tmp_path, f'id = "id"\nseen = "{spec}"\n'))
+    assert e.value.code == EXIT_USAGE and "seen" in e.value.msg
+
+
+def test_run_context_sources_load(tmp_path):
+    p = load_profile(
+        _profile_with_map(
+            tmp_path,
+            'id = "id"\nseen = "@run.observed_at"\nrun = "coalesce(@run.id, x)"\nby = "@actor.slug"\n',
+        )
+    )
+    assert p.map["seen"] == "@run.observed_at"

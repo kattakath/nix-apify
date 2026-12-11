@@ -3,23 +3,21 @@ normalize to ONE record contract through TOML profiles alone; no actor-specific 
 
 import json
 import re
-from datetime import UTC, datetime
 from pathlib import Path
 
 import jsonschema
 import pytest
 
-from nix_apify import transforms
 from nix_apify.config import load_harness
 from nix_apify.normalize import normalize
 from nix_apify.profile import load_lock, load_profile, validate_against_lock
-from nix_apify.transforms import source_paths
+from nix_apify.transforms import RunContext, source_paths
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "example_consumer"
 RAW = Path(__file__).parent / "fixtures" / "example_raw"
 SLUGS = ("alpha", "beta", "gamma")
-NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)  # fixed clock for beta's relative dates
+NOW = "2026-12-11T12:00:00Z"  # the run's finish time: the base of beta's relative dates
 
 
 def _contract() -> dict:
@@ -35,14 +33,16 @@ def _records(path: Path) -> list[dict]:
 
 
 @pytest.fixture
-def normalized(tmp_path, monkeypatch):
-    monkeypatch.setattr(transforms, "_now", lambda: NOW)
+def normalized(tmp_path):
     harness = load_harness(EXAMPLE / "harness.toml")
     out: dict[str, list[dict]] = {}
     for slug in SLUGS:
         profile = load_profile(EXAMPLE / "actors" / f"{slug}.toml")
         validate_against_lock(profile, load_lock(EXAMPLE / "actors" / f"{slug}.lock.json"))
-        res = normalize(RAW / f"{slug}.jsonl", profile, harness, _contract(), out_dir=tmp_path, run_id="r1")
+        run = RunContext(run_id="r1", observed_at=NOW, slug=slug)  # one moment for all three
+        res = normalize(
+            RAW / f"{slug}.jsonl", profile, harness, _contract(), out_dir=tmp_path, run_id="r1", run=run
+        )
         # not vacuous: every fixture row is kept, nothing rejected
         assert res.rejected == {}, (slug, res.rejected)
         assert res.kept == _rows(slug) >= 3, slug

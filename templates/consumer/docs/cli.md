@@ -10,9 +10,9 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 | `claude-md` | write AGENTS.md from CLAUDE.md and the profile list (offline, one source) |
 | `cli` | this CLI described: the command and flag tree (offline) |
 | `cli spec` | every command, argument and exit code; md renders docs/cli.md |
-| `fetch` | download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl |
+| `fetch` | download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl, and its run context (finishedAt, read by normalize) to <run-id>.run.json |
 | `ledger` | per-month totals and open runs; `reconcile` closes finished open runs |
-| `normalize` | map, filter and validate a run's raw rows (offline) |
+| `normalize` | map, filter and validate a run's raw rows (offline; the run's fetched context, never the clock) |
 | `plan` | resolve input, project worst-case cost, write a plan file (offline) |
 | `profile` | add a profile from a live Actor, check it for drift, or validate it offline |
 | `profile add` | write a draft profile and its lock from <owner/name> |

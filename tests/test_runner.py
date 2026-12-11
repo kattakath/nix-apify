@@ -54,6 +54,9 @@ def _live_actor(result=0.002, detail=0.004, start=0.00005, model="PAY_PER_EVENT"
     }
 
 
+FINISHED_AT = "2026-12-11T12:01:00.250Z"  # Apify's shape: milliseconds, Z
+
+
 def _run_body(status="SUCCEEDED", usage=0.0123):
     return {
         "data": {
@@ -61,6 +64,7 @@ def _run_body(status="SUCCEEDED", usage=0.0123):
             "actId": "AbCdEfGh12345678",
             "buildNumber": "1.2.3",
             "startedAt": "2026-12-11T12:00:01.000Z",
+            "finishedAt": FINISHED_AT if status in ("SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT") else None,
             "status": status,
             "defaultDatasetId": DATASET,
             "usageTotalUsd": usage,
@@ -422,6 +426,38 @@ def test_fetch_writes_raw_atomically(plan, profile, lock, harness, api, ledger, 
     assert out.path == harness.data_root() / "raw" / "widget-finder" / f"{RUN_ID}.jsonl"
     assert [json.loads(x)["id"] for x in out.path.read_text(encoding="utf-8").splitlines()] == ["a", "b"]
     assert not list(out.path.parent.glob("*.tmp"))
+
+
+def test_fetch_writes_the_run_context_sidecar(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api)
+    res = _go(plan, profile, lock, harness, api, ledger)  # closes the ledger line: fetch must re-read the run
+    out = fetch(res.run_id, harness, api, ledger)
+    sidecar = out.path.parent / f"{RUN_ID}.run.json"
+    assert json.loads(sidecar.read_text(encoding="utf-8")) == {
+        "id": RUN_ID,
+        "finished_at": "2026-12-11T12:01:00Z",
+        "act_id": "AbCdEfGh12345678",
+        "build_number": "1.2.3",
+    }
+    assert sorted(p.name for p in out.path.parent.iterdir()) == [f"{RUN_ID}.jsonl", f"{RUN_ID}.run.json"]
+
+
+@pytest.mark.parametrize("finished", [None, "soon", "2026-12-11T12:01:00"])
+def test_fetch_without_a_readable_finished_at_writes_nothing(
+    finished, plan, profile, lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api)
+    res = _go(plan, profile, lock, harness, api, ledger)
+    body = _run_body("SUCCEEDED")
+    body["data"]["finishedAt"] = finished
+    stub_api._routes[("GET", f"/actor-runs/{RUN_ID}")] = []  # replace the run reply
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", body)
+    with pytest.raises(HarnessError) as e:
+        fetch(res.run_id, harness, api, ledger)
+    assert e.value.code == EXIT_FAILURE and "finishedAt" in e.value.msg
+    raw = harness.data_root() / "raw" / "widget-finder"
+    assert not raw.exists() or not list(raw.iterdir())
+    assert not stub_api.calls("GET", f"/datasets/{DATASET}/items")
 
 
 def test_missing_token_exit_2_names_var(consumer, monkeypatch, capsys):

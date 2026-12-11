@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import json
 import os
+import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +17,7 @@ from nix_apify.errors import EXIT_USAGE, HarnessError
 from nix_apify.filter import load_filter
 from nix_apify.ledger import validate_run_id
 from nix_apify.profile import load_contract, load_profile
-from nix_apify.transforms import TransformError, apply, delete_path
+from nix_apify.transforms import RunContext, TransformError, apply, delete_path
 
 
 @dataclass(frozen=True)
@@ -61,15 +63,80 @@ def _publish(files: list[tuple[Path, list[str]]]) -> None:
             tmp.unlink(missing_ok=True)
 
 
+SIDECAR_SUFFIX = ".run.json"
+
+
+def sidecar_path(raw_path: Path) -> Path:
+    """$DATA/raw/<slug>/<run-id>.run.json beside the run's raw rows."""
+    raw_path = Path(raw_path)
+    return raw_path.with_name(raw_path.name.removesuffix(".jsonl") + SIDECAR_SUFFIX)
+
+
+def canonical_ts(value: Any) -> str | None:
+    """An ISO 8601 timestamp WITH a zone as UTC `YYYY-MM-DDTHH:MM:SSZ`; None when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_run_context(raw_path: Path, run: dict[str, Any]) -> Path:
+    """Atomically write the run-context sidecar from the run object `fetch` read. The caller has checked
+    finishedAt (canonical_ts is not None)."""
+    path = sidecar_path(raw_path)
+    body = {
+        "id": run["id"],
+        "finished_at": canonical_ts(run.get("finishedAt")),
+        "act_id": run.get("actId"),
+        "build_number": run.get("buildNumber"),
+    }
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(body, sort_keys=True) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return path
+
+
+def read_run_context(raw_path: Path, run_id: str, slug: str) -> RunContext:
+    """The run-context sidecar `fetch` wrote; no network. Missing or unusable -> exit 2, re-fetch."""
+    refetch = HarnessError(
+        EXIT_USAGE, f"run {run_id}: no usable run context ({SIDECAR_SUFFIX}); re-fetch {run_id}"
+    )
+    try:
+        body = json.loads(sidecar_path(raw_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # missing, unreadable, bad UTF-8, not JSON
+        raise refetch from None
+    if not isinstance(body, dict) or body.get("id") != run_id:
+        raise refetch
+    finished = body.get("finished_at")
+    if not isinstance(finished, str) or canonical_ts(finished) != finished:
+        raise refetch
+    return RunContext(run_id=run_id, observed_at=finished, slug=slug)
+
+
 def normalize(
     raw_path: Path,
     profile,
     harness,
     contract: dict,
     *,
+    run: RunContext,
     out_dir: Path | None = None,
     run_id: str | None = None,
 ) -> NormalizeResult:
+    """`run` carries the run's id and finish time: `@run.*`, `@actor.*` and `relative_ago`'s base. The same
+    raw rows and run give byte-identical records and rejects, whatever the wall clock says."""
     raw_path = Path(raw_path)
     run_id = run_id or raw_path.stem
     out_dir = Path(out_dir) if out_dir is not None else harness.data_root()
@@ -107,7 +174,7 @@ def normalize(
         failed = None
         for name, spec in profile.map.items():
             try:
-                record[name] = apply(spec, item)
+                record[name] = apply(spec, item, run)
             except TransformError:
                 failed = name
                 break
@@ -146,4 +213,5 @@ def normalize_run(harness, root: Path, run_id: str) -> NormalizeResult:
     raw = matches[0]
     profile = load_profile(root / "actors" / f"{raw.parent.name}.toml")
     contract = load_contract(root, profile.record)
-    return normalize(raw, profile, harness, contract, run_id=run_id)
+    run = read_run_context(raw, run_id, profile.slug)
+    return normalize(raw, profile, harness, contract, run=run, run_id=run_id)

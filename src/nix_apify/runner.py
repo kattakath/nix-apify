@@ -30,7 +30,7 @@ from nix_apify.errors import (
     HarnessError,
 )
 from nix_apify.ledger import TERMINAL, Ledger, validate_run_id
-from nix_apify.normalize import NormalizeResult, normalize_run
+from nix_apify.normalize import NormalizeResult, canonical_ts, normalize_run, write_run_context
 from nix_apify.plan import Plan, check_cap, check_minimal_cap, make_plan, plan_hash_of, write_plan
 from nix_apify.pricing import (
     PPE,
@@ -372,8 +372,9 @@ def fetch(
         raise HarnessError(EXIT_USAGE, f"run {run_id} is not in the ledger")
     slug = entry["started"]["slug"]
     fin = entry["finished"]
+    # the run object, always: its finishedAt is the run context normalize reads (never the wall clock)
+    current = api.get_run(run_id, wait_s=0)
     if fin is None:  # open line: only a terminal run may be downloaded, and it gets closed first
-        current = api.get_run(run_id, wait_s=0)
         status = current.get("status")
         if status not in TERMINAL:
             raise HarnessError(EXIT_FAILURE, f"run {run_id} is still {status}; fetch it when it has ended")
@@ -385,6 +386,10 @@ def fetch(
     dataset_id = fin["dataset_id"]
     if not dataset_id:
         raise HarnessError(EXIT_FAILURE, f"run {run_id} has no dataset")
+    if canonical_ts(current.get("finishedAt")) is None:
+        raise HarnessError(
+            EXIT_FAILURE, f"run {run_id}: finishedAt is missing or unreadable; nothing fetched"
+        )
     out_dir = harness.data_root() / "raw" / slug
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{run_id}.jsonl"
@@ -404,6 +409,8 @@ def fetch(
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    # after the rows: a raw file without its sidecar is refused by normalize ("re-fetch"), never misread
+    write_run_context(path, {**current, "id": run_id})
     return FetchResult(run_id, slug, path, count)
 
 
