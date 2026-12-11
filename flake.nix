@@ -182,6 +182,7 @@
             ];
             shellHook = ''
               export PRJ_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+              export NIX_APIFY_ADULT_VOCAB=${lib.escapeShellArg inputs.scrape-harness.lib.adultVocab}
               export PYTHONPATH="$PRJ_ROOT/src''${PYTHONPATH:+:$PYTHONPATH}"
             '';
           };

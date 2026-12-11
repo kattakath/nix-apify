@@ -136,6 +136,67 @@ def test_hit_prints_file_line_not_text(root, capsys):
     assert TOKEN not in seen.err + seen.out and "forbiddenword" not in seen.err + seen.out
 
 
+def test_non_utf8_tracked_text_is_still_scanned(root):
+    (root / "latin.txt").write_bytes("caf\xe9\nforbiddenword\n".encode("latin-1"))
+    track(root)
+    assert any(p.startswith("latin.txt:2") for p in check(root))
+
+
+def test_unreadable_tracked_file_is_a_problem(root):
+    (root / "sub.txt").write_text("x\n", encoding="utf-8")
+    track(root)
+    (root / "sub.txt").unlink()
+    (root / "sub.txt").mkdir()  # tracked name now a directory: present, not readable as a file
+    assert any(p.startswith("sub.txt:") and "unreadable" in p for p in check(root))
+
+
+def test_untracked_listing_failure_is_a_problem(root, monkeypatch):
+    real = actor._git_files
+    monkeypatch.setattr(actor, "_git_files", lambda r, *a: None if a else real(r))
+    assert any("untracked" in p and "git" in p for p in check(root))
+
+
+def test_files_the_tests_create_are_listed_as_untracked(root):
+    def run(argv, **kw):
+        (root / "made-by-tests.txt").write_text("x\n", encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    assert any(p.startswith("made-by-tests.txt") and "untracked" in p for p in check(root, run=run))
+
+
+def test_pytest_missing_hint(root):
+    assert any("Actor's dev shell" in p for p in check(root, run=Recorder(code=1)))
+
+
+def test_manifest_error_never_echoes_the_value(tmp_path):
+    secret = "SECRET-VALUE-XYZ"
+    (tmp_path / "actor.toml").write_text(
+        f'[contract]\nname = "ok"\n[actor]\nname = "{secret}"\n', encoding="utf-8"
+    )
+    with pytest.raises(HarnessError) as e:
+        actor.load_manifest(tmp_path)
+    assert secret not in e.value.msg and "actor.name" in e.value.msg and "pattern" in e.value.msg
+
+
+@pytest.mark.parametrize("item", ["-x", "a=b", "a,b", "--token=1"])
+def test_push_argv_item_forms(root, item):
+    (root / "actor.toml").write_text(
+        f'[contract]\nname = "widget.v1"\n[secrets]\napify_token_item = "{item}"\n', encoding="utf-8"
+    )
+    track(root)
+    rec = Recorder()
+    assert actor.push(root, run=rec, tests_run=ok_run) == 0
+    argv = rec.calls[0][0]
+    assert argv[2] == "APIFY_TOKEN=" + item and len(argv) == 6
+
+
+@pytest.mark.parametrize("item", [" ", "my item"])
+def test_item_must_not_contain_whitespace(tmp_path, item):
+    (tmp_path / "actor.toml").write_text(f'[contract]\nname = "ok"\n[secrets]\napify_token_item = "{item}"\n')
+    with pytest.raises(HarnessError):
+        actor.load_manifest(tmp_path)
+
+
 def test_vocab_unset_fails_closed(root, monkeypatch):
     monkeypatch.delenv("NIX_APIFY_ADULT_VOCAB")
     assert "adult-vocabulary denylist unavailable (run through the flake wrapper)" in check(root)
@@ -165,6 +226,12 @@ def test_binary_and_untracked_files(root):
         ("dependentSchemas", {"type": "object", "dependentSchemas": {"a": {}}}, "/properties/tags"),
         ("unevaluatedProperties", {"type": "object", "unevaluatedProperties": False}, "/properties/tags"),
         ("unevaluatedItems", {"type": "array", "unevaluatedItems": False}, "/properties/tags"),
+        ("$anchor", {"$anchor": "x"}, "/properties/tags"),
+        ("$recursiveRef", {"$recursiveRef": "#"}, "/properties/tags"),
+        ("$recursiveAnchor", {"$recursiveAnchor": True}, "/properties/tags"),
+        ("minContains", {"type": "array", "contains": {}, "minContains": 2}, "/properties/tags"),
+        ("maxContains", {"type": "array", "contains": {}, "maxContains": 2}, "/properties/tags"),
+        ("contentSchema", {"type": "string", "contentSchema": {}}, "/properties/tags"),
     ],
 )
 def test_draft07_only_keywords(root, keyword, node, pointer):
@@ -189,6 +256,22 @@ def test_draft07_defs_anywhere_and_property_names_are_not_keywords(root):
     problems = check(root)
     assert any("$defs" in p and p.rstrip().endswith("/$defs") for p in problems), problems
     assert not any("prefixItems" in p for p in problems)
+
+
+def test_keyword_names_inside_data_values_are_not_keywords(root):
+    path = root / "records" / "widget.v1.json"
+    doc = json.loads(path.read_text())
+    doc["properties"]["tags"] = {
+        "type": "object",
+        "default": {"prefixItems": 1},
+        "examples": [{"$defs": 1}],
+        "const": {"unevaluatedItems": 1},
+        "enum": [{"$anchor": 1}],
+    }
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    actor.gen_schemas(root, check=False)
+    track(root)
+    assert check(root) == []
 
 
 def test_tests_run_via_injected_runner(root):
@@ -228,11 +311,13 @@ def test_push_stub_apify_on_path_never_runs(root, tmp_path_factory, monkeypatch,
         stub = bindir / name
         stub.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n', encoding="utf-8")
         stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    (bindir / "git").symlink_to(shutil.which("git"))  # the only real tool; PATH is bindir alone
+    monkeypatch.setenv("PATH", str(bindir))
     (root / "x.md").write_text("forbiddenword\n", encoding="utf-8")
     track(root)
     assert cli.main(["actor", "push", "--root", str(root)]) == EXIT_USAGE
     assert not log.exists()
+    assert "x.md:1" in capsys.readouterr().err  # the refusal came from the denylist hit
 
 
 def test_push_invokes_secret_exec_with_item_name(root):

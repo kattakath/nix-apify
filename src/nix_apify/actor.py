@@ -61,8 +61,11 @@ def load_manifest(root: Path) -> Manifest:
         jsonschema.Draft202012Validator(schema).iter_errors(raw), key=lambda e: list(e.absolute_path)
     )
     if errors:
+        # path + keyword only: jsonschema's message echoes the offending value, which could be a pasted token
         found = "; ".join(
-            f"{'.'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}" for e in errors[:3]
+            f"{'.'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.validator}"
+            + (f" {e.validator_value}" if e.validator == "required" else "")
+            for e in errors[:3]
         )
         raise HarnessError(EXIT_USAGE, f"actor.toml: {found}")
     contract, actor_sec = raw["contract"]["name"], raw.get("actor", {})
@@ -170,9 +173,11 @@ _ACTOR_VERSION = re.compile(r"\d+\.\d+")
 _NOT_DRAFT07 = frozenset(
     {
         "prefixItems", "$dynamicRef", "$dynamicAnchor", "dependentRequired", "dependentSchemas",
-        "unevaluatedProperties", "unevaluatedItems", "$defs",
+        "unevaluatedProperties", "unevaluatedItems", "$defs", "$anchor", "$recursiveRef",
+        "$recursiveAnchor", "minContains", "maxContains", "contentSchema",
     }
 )  # fmt: skip
+_DATA_VALUES = frozenset({"enum", "const", "default", "examples", "example"})  # values, not sub-schemas
 _NAME_MAPS = frozenset({"properties", "patternProperties", "definitions", "dependencies"})  # keys are names
 _RunFn = Callable[..., Any]  # subprocess.run-shaped: (argv, cwd=..., check=...) -> .returncode
 
@@ -185,6 +190,8 @@ def _non_draft07(node: Any, parts: list[str], names: bool, out: list[str]) -> No
     """Keywords outside draft-07 anywhere in a schema; the keys of a name map (field names) are not keywords."""
     if isinstance(node, dict):
         for key, child in node.items():
+            if not names and key in _DATA_VALUES:
+                continue
             if not names and key in _NOT_DRAFT07:
                 out.append(
                     f"`{key}` is not JSON Schema draft-07 (Apify dataset fields): {_pointer([*parts, key])}"
@@ -260,11 +267,14 @@ def _scan(root: Path, files: list[str], vocab: re.Pattern[str] | None) -> list[s
     for rel in files:
         try:
             data = (root / rel).read_bytes()
-            text = data.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue  # tracked but deleted from the work tree, or not text
-        if "\0" in text[:8192]:
+        except FileNotFoundError:
+            continue  # tracked but deleted from the work tree: nothing to upload
+        except OSError:
+            out.append(f"{rel}:0: unreadable tracked file, so not scanned")
+            continue
+        if b"\0" in data[:8192]:
             continue  # binary
+        text = data.decode("utf-8", errors="replace")  # a Latin-1 file is still scanned
         for n, line in enumerate(text.splitlines(), 1):
             if vocab is not None and vocab.search(line):
                 out.append(f"{rel}:{n}: adult vocabulary")
@@ -275,7 +285,12 @@ def _scan(root: Path, files: list[str], vocab: re.Pattern[str] | None) -> list[s
 
 def push_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
     """Every reason this Actor must not be pushed (empty = pass). Offline; never prints a matched text."""
+    return _check(root, run)[0]
+
+
+def _check(root: Path, run: _RunFn) -> tuple[list[str], Manifest | None]:
     problems: list[str] = []
+    manifest = None
     try:
         manifest = load_manifest(root)
         if gen_schemas(root, check=True):
@@ -301,9 +316,6 @@ def push_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
         problems.append("not a git work tree")
     else:
         problems += _scan(root, tracked, vocab)
-        # `apify push` uploads every file git does not ignore, so an untracked one would go out unscanned
-        for rel in _git_files(root, "--others", "--exclude-standard") or []:
-            problems.append(f"{rel}: untracked and not ignored, so not scanned (git add it or ignore it)")
 
     if not (root / "tests").is_dir():
         problems.append("no tests")
@@ -311,19 +323,32 @@ def push_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
         try:
             code = run(["python", "-m", "pytest", "-q"], cwd=root, check=False).returncode
         except OSError:
-            problems.append("tests could not run (`python` not found on PATH)")
+            problems.append(
+                "tests could not run (`python` not found on PATH; run from the Actor's dev shell)"
+            )
         else:
             if code != 0:
-                problems.append(f"tests failed (pytest exit {code})")
-    return problems
+                problems.append(
+                    f"tests failed (pytest exit {code}; is pytest available? run from the Actor's dev shell)"
+                )
+
+    if tracked is not None:
+        # `apify push` uploads every file git does not ignore, so an untracked one would go out unscanned.
+        # Listed AFTER the tests, which may create files.
+        untracked = _git_files(root, "--others", "--exclude-standard")
+        if untracked is None:
+            problems.append("could not list untracked files (git failed), so none were checked")
+        for rel in untracked or []:
+            problems.append(f"{rel}: untracked and not ignored, so not scanned (git add it or ignore it)")
+    return problems, manifest
 
 
 def push(root: Path, run: _RunFn = subprocess.run, *, tests_run: _RunFn = subprocess.run) -> int:
     """push-check, then `secret exec APIFY_TOKEN=<item> -- apify push`. Any problem prints and returns 2 with
     `apify` never started. `secret` reads the token from the Keychain by item NAME; it never reaches this
     process."""
-    problems = push_check(root, run=tests_run)
-    item = None if problems else load_manifest(root).apify_token_item
+    problems, manifest = _check(root, tests_run)
+    item = manifest.apify_token_item if manifest else None
     if not problems and not item:
         problems.append("actor.toml: [secrets] apify_token_item is required to push")
     if problems:
