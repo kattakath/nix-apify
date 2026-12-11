@@ -136,6 +136,8 @@ allowed for **generic** Actors behind `publish-check`; adult-domain and per-site
 publishable; supersedes SH-0001 only for "generic Actors"; SH-0001 gets one pointer line (sent to the
 scrape-harness session, never edited from here).
 
+The record: [`docs/decisions/NA-0001-producing-actors.md`](../../decisions/NA-0001-producing-actors.md).
+
 ## 6. Testing
 
 - Core: `gen-schemas` golden tests from a widget contract; `--check` red on drift; push/publish-check

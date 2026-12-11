@@ -153,6 +153,11 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |
 
+## Decisions
+
+Decision records (MADR, series `NA-NNNN`) live in [`docs/decisions/`](docs/decisions/); start with
+[NA-0001: producing and publishing Actors](docs/decisions/NA-0001-producing-actors.md).
+
 ## Development
 
 | Command | What it does |
