@@ -361,6 +361,16 @@ _CONTRACT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 MAX_VALIDATE_ERRORS = 50
 
 
+def _error_pointers(e: jsonschema.ValidationError) -> list[str]:
+    """JSON pointers for one error. A `required` error names each missing field from the SCHEMA's list
+    (never from the input); every other error points at the offending location (an extra key is input, so
+    `additionalProperties` points at its parent object)."""
+    base = [str(x) for x in e.absolute_path]
+    if e.validator == "required":
+        return ["/" + "/".join([*base, name]) for name in e.validator_value if name not in e.instance]
+    return ["/" + "/".join(base)]
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     """Offline, no harness: stdin must be ONE JSON object. Errors print as `<pointer>: <keyword>`, never
     a value from the input (it may be a secret)."""
@@ -375,8 +385,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if not isinstance(doc, dict):
         raise HarnessError(EXIT_USAGE, "stdin is not one JSON object")
     found = sorted(
-        ("/" + "/".join(str(x) for x in e.absolute_path), e.validator)
-        for e in jsonschema.Draft202012Validator(schema).iter_errors(doc)
+        {
+            (pointer, e.validator)
+            for e in jsonschema.Draft202012Validator(schema).iter_errors(doc)
+            for pointer in _error_pointers(e)
+        }
     )
     if not found:
         print(f"valid {args.contract}")

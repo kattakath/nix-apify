@@ -41,11 +41,11 @@ def test_valid_object_exits_0(monkeypatch, capsys):
 
 def test_missing_field_exits_2_with_pointer(monkeypatch, capsys):
     doc = valid()
-    del doc["risks"]
+    del doc["verdict"]
     code, out, err = run(monkeypatch, capsys, json.dumps(doc))
     assert code == 2
     assert out == ""
-    assert "/: required" in err
+    assert "/verdict: required" in err
 
 
 def test_bad_verdict_exits_2(monkeypatch, capsys):

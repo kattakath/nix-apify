@@ -13,7 +13,7 @@ EXIT_FILTER = 7  # record filter failed closed
 EXIT_CODES: dict[int, str] = {
     EXIT_OK: "ok",
     EXIT_FAILURE: "failure (also: a generated file differs, `--check`)",
-    EXIT_USAGE: "usage or config error (bad flag, harness, profile, lock, contract; env var unset)",
+    EXIT_USAGE: "usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset)",
     EXIT_COST: "cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, "
     "or no limit to project from",
     EXIT_PRICING: "unsupported pricing (not pay-per-event, or platform usage billed to the user)",

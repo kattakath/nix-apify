@@ -101,7 +101,7 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 |---|---|
 | 0 | ok |
 | 1 | failure (also: a generated file differs, `--check`) |
-| 2 | usage or config error (bad flag, harness, profile, lock, contract; env var unset) |
+| 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
 | 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
 | 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
