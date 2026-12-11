@@ -175,7 +175,7 @@ def test_list_form_accepted_and_checked(root):
     write_ppe(root, [{"eventName": "a", "eventPriceUsd": 0.01}])
     assert check(root) == []
     write_ppe(root, [{"eventName": "a", "eventPriceUsd": 0.01}, {"eventName": "b", "eventPriceUsd": 0}])
-    assert any("b" in x and "eventPriceUsd" in x for x in check(root))
+    assert any("event b" in x and "eventPriceUsd" in x for x in check(root))
 
 
 @pytest.mark.parametrize("doc", [{}, [], "x", 3])
@@ -202,7 +202,9 @@ def set_props(root, props):
 @pytest.mark.parametrize(
     "name",
     ["email", "phone", "address", "birth", "first_name", "last_name", "full_name", "ssn", "passport",
-     "contact_email", "email_address", "home_phone", "passport_no", "Email", "contactEmail"],
+     "contact_email", "email_address", "home_phone", "passport_no", "Email", "contactEmail",
+     "emails", "phones", "addresses", "first-name", "contact-email", "e.mail", "email2", "SSNValue",
+     "birthday", "e mail", "userEmail", "HTTPEmail"],
 )  # fmt: skip
 def test_personal_data_field_refused(root, name):
     set_props(root, {"id": {"type": "string"}, name: {"type": "string"}})
@@ -218,7 +220,7 @@ def test_personal_data_nested_names_pointer(root):
     assert any("/properties/owner/properties/contact/items/properties/phone" in x for x in check(root))
 
 
-@pytest.mark.parametrize("name", ["emailing", "telephone_pole", "addressable", "birthday_cake", "title"])
+@pytest.mark.parametrize("name", ["emailing", "telephone_pole", "addressable", "title"])
 def test_lookalike_names_pass(root, name):
     set_props(root, {"id": {"type": "string"}, name: {"type": "string"}})
     assert check(root) == []
@@ -264,3 +266,35 @@ def test_manifest_accepts_new_keys_and_old_fixture_defaults(root):
     shutil.copy(FIX / "tree" / "actor.toml", root / "actor.toml")
     m = actor.load_manifest(root)
     assert m.generic is False and m.target_sites == ()
+
+
+@pytest.mark.parametrize("price", ["NaN", "Infinity", "1e999"])
+def test_event_price_must_be_finite(root, price):
+    doc = '{"a": {"eventTitle": "x", "eventPriceUsd": ' + price + "}}"
+    (root / ".actor" / "pay_per_event.json").write_text(doc, encoding="utf-8")
+    assert any("event a" in x and "eventPriceUsd" in x for x in check(root))
+
+
+def test_heading_with_indent_and_closing_hashes_counts(root):
+    (root / "README.md").write_text(README.replace("## Legal\n", "   ## Legal ##\n"), encoding="utf-8")
+    assert check(root) == []
+
+
+def test_heading_with_four_space_indent_is_code(root):
+    (root / "README.md").write_text(README.replace("## Legal\n", "    ## Legal\n"), encoding="utf-8")
+    assert any("## Legal" in x and "missing" in x for x in check(root))
+
+
+def test_fence_closes_only_with_same_char_and_enough_length(root):
+    text = README.replace("## Legal\n", "````\n```\n## Legal\n```\n````\n")
+    (root / "README.md").write_text(text, encoding="utf-8")
+    assert any("## Legal" in x and "missing" in x for x in check(root))
+    text = README.replace("## Legal\n", "```\n~~~\n```\n## Legal\n")
+    (root / "README.md").write_text(text, encoding="utf-8")
+    assert check(root) == []
+
+
+def test_readme_candidate_outside_root_is_skipped_for_in_root_one(root):
+    p = root / ".actor" / "actor.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), "readme": "README.md"}), encoding="utf-8")
+    assert check(root) == []

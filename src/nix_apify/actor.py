@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -190,20 +191,28 @@ def _pointer(parts: list[str]) -> str:
     return "".join("/" + p.replace("~", "~0").replace("/", "~1") for p in parts)
 
 
-def _non_draft07(node: Any, parts: list[str], names: bool, out: list[str]) -> None:
-    """Keywords outside draft-07 anywhere in a schema; the keys of a name map (field names) are not keywords."""
+def _schema_keys(
+    node: Any, parts: list[str], name_map: str | None = None
+) -> Iterator[tuple[list[str], str, str | None]]:
+    """Every key of a schema, depth first, as (pointer parts incl. the key, key, name_map): `name_map` is the
+    keyword (`properties`, ...) when the key is a field name rather than a keyword, else None. Values of
+    enum / const / default / examples are data, not schema, and are not entered."""
     if isinstance(node, dict):
         for key, child in node.items():
-            if not names and key in _DATA_VALUES:
+            if not name_map and key in _DATA_VALUES:
                 continue
-            if not names and key in _NOT_DRAFT07:
-                out.append(
-                    f"`{key}` is not JSON Schema draft-07 (Apify dataset fields): {_pointer([*parts, key])}"
-                )
-            _non_draft07(child, [*parts, key], not names and key in _NAME_MAPS, out)
+            yield [*parts, key], key, name_map
+            yield from _schema_keys(child, [*parts, key], key if not name_map and key in _NAME_MAPS else None)
     elif isinstance(node, list):
         for i, child in enumerate(node):
-            _non_draft07(child, [*parts, str(i)], False, out)
+            yield from _schema_keys(child, [*parts, str(i)])
+
+
+def _non_draft07(node: Any, out: list[str]) -> None:
+    """Keywords outside draft-07 anywhere in a schema; the keys of a name map (field names) are not keywords."""
+    for parts, key, name_map in _schema_keys(node, []):
+        if not name_map and key in _NOT_DRAFT07:
+            out.append(f"`{key}` is not JSON Schema draft-07 (Apify dataset fields): {_pointer(parts)}")
 
 
 def _read_json_object(root: Path, rel: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -301,7 +310,7 @@ def _check(root: Path, run: _RunFn) -> tuple[list[str], Manifest | None]:
             problems.append(
                 f"schema drift: {DATASET_SCHEMA.as_posix()} differs from the contract (actor gen-schemas)"
             )
-        _non_draft07(_load_contract(root, manifest.contract_name), [], False, problems)
+        _non_draft07(_load_contract(root, manifest.contract_name), problems)
     except HarnessError as e:
         problems.append(e.msg)
     problems += _actor_json_problems(root) + _input_schema_problems(root)
@@ -377,8 +386,9 @@ PERSONAL_DATA_TERMS = (
     "email", "phone", "address", "birth", "first_name", "last_name", "full_name", "ssn", "passport",
 )  # fmt: skip
 PAY_PER_EVENT = ".actor/pay_per_event.json"
-_FENCE = re.compile(r"^ {0,3}(```|~~~)")
-_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_HEADING = re.compile(r" {0,3}## +(.*?)(?: +#+)? *$")
 
 
 def _readme_problems(root: Path) -> list[str]:
@@ -387,14 +397,13 @@ def _readme_problems(root: Path) -> list[str]:
     declared = actor_json.get("readme") if actor_json else None
     if isinstance(declared, str) and declared:
         name = declared
-    # the declared path is relative to .actor/ (Apify) or the root; accept the root-relative file first
-    base = root / ".actor"
-    path = next(
-        (c for c in ((base / name).resolve(), (root / name).resolve()) if c.is_file()),
-        (base / name).resolve(),
-    )
-    if not path.is_relative_to(root.resolve()):
+    # the declared path is relative to .actor/ or to the root; only candidates inside the root are considered
+    real = root.resolve()
+    candidates = [c for c in ((real / ".actor" / name).resolve(), (real / name).resolve())
+                  if c.is_relative_to(real)]  # fmt: skip
+    if not candidates:
         return [f"{name}: readme path is outside the Actor root"]
+    path = next((c for c in candidates if c.is_file()), candidates[0])
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -402,12 +411,16 @@ def _readme_problems(root: Path) -> list[str]:
     except (OSError, UnicodeDecodeError):
         return [f"{name}: unreadable"]
     seen: list[str] = []
-    fenced = False
+    fence: tuple[str, int] | None = None  # (character, length) of the open code fence
     for line in text.splitlines():
-        if _FENCE.match(line):
-            fenced = not fenced
-        elif not fenced and line.startswith("## "):
-            seen.append(line[3:].rstrip())
+        opened = _FENCE.match(line)
+        if fence is not None:
+            if opened and opened[1][0] == fence[0] and len(opened[1]) >= fence[1] and not opened[2].strip():
+                fence = None
+        elif opened:
+            fence = (opened[1][0], len(opened[1]))
+        elif heading := _HEADING.fullmatch(line):
+            seen.append(heading[1])
     out = []
     for heading in README_HEADINGS:
         count = seen.count(heading)
@@ -434,7 +447,12 @@ def _event_problems(doc: Any) -> list[str]:
     for i, (name, event) in enumerate(events):
         label = name if isinstance(name, str) and name else f"#{i}"
         price = event.get("eventPriceUsd") if isinstance(event, dict) else None
-        if not isinstance(price, int | float) or isinstance(price, bool) or not price > 0:
+        if (
+            not isinstance(price, int | float)
+            or isinstance(price, bool)
+            or abs(price) == math.inf  # not isfinite(): that raises OverflowError on a huge int
+            or not price > 0
+        ):
             out.append(f"{rel}: event {label}: eventPriceUsd must be a number above 0")
     return out
 
@@ -456,25 +474,30 @@ def _read_json_object_any(root: Path, rel: str) -> tuple[Any, str | None]:
 
 
 def _personal(name: str) -> str | None:
-    snake = _CAMEL.sub("_", name).lower()
+    """The denylist term a field name matches, or None. The name is normalised first: `-`, `.` and space
+    become `_`, camelCase (acronym-aware: `SSNValue` -> ssn_value) is split, case folded, trailing digits
+    dropped. Then the name, and the name with a plural `s` / `es` removed, match a term when equal to it
+    (ignoring `_`, so `e.mail` is `email`), when it starts or ends at an `_` boundary with it, or, for
+    `birth`, when it starts with it (`birthday` is a birth date)."""
+    snake = _CAMEL.sub("_", re.sub(r"[-. ]", "_", name)).lower().rstrip("0123456789")
+    forms = {snake, *(snake[: -len(s)] for s in ("s", "es") if snake.endswith(s))}
     for term in PERSONAL_DATA_TERMS:
-        if snake == term or snake.startswith(term + "_") or snake.endswith("_" + term):
-            return term
+        for form in forms:
+            if (
+                form.replace("_", "") == term.replace("_", "")
+                or form.startswith(term + "_")
+                or form.endswith("_" + term)
+                or (term == "birth" and form.startswith("birth"))
+            ):
+                return term
     return None
 
 
-def _personal_fields(node: Any, parts: list[str], names: bool, out: list[str]) -> None:
+def _personal_fields(node: Any, out: list[str]) -> None:
     """Names under every `properties` map, at any depth; the field name is schema-supplied, so safe to print."""
-    if isinstance(node, dict):
-        for key, child in node.items():
-            if not names and key in _DATA_VALUES:
-                continue
-            if names and key != "patternProperties" and _personal(key):
-                out.append(f"personal-data field name at {_pointer([*parts, key])}")
-            _personal_fields(child, [*parts, key], not names and key == "properties", out)
-    elif isinstance(node, list):
-        for i, child in enumerate(node):
-            _personal_fields(child, [*parts, str(i)], False, out)
+    for parts, key, name_map in _schema_keys(node, []):
+        if name_map == "properties" and _personal(key):
+            out.append(f"personal-data field name at {_pointer(parts)}")
 
 
 def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
@@ -492,5 +515,5 @@ def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
         problems.append("actor.toml: [publish] target_sites must be empty for a Store listing")
     problems += _pricing_problems(root, manifest)
     with contextlib.suppress(HarnessError):  # an unreadable contract is already reported by push-check
-        _personal_fields(_load_contract(root, manifest.contract_name), [], False, problems)
+        _personal_fields(_load_contract(root, manifest.contract_name), problems)
     return problems
