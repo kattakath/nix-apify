@@ -359,16 +359,35 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
 _CONTRACT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 MAX_VALIDATE_ERRORS = 50
+MAX_VALIDATE_BYTES = 1 << 20  # 1 MiB of stdin (characters read)
 
 
-def _error_pointers(e: jsonschema.ValidationError) -> list[str]:
-    """JSON pointers for one error. A `required` error names each missing field from the SCHEMA's list
-    (never from the input); every other error points at the offending location (an extra key is input, so
-    `additionalProperties` points at its parent object)."""
-    base = [str(x) for x in e.absolute_path]
+def _declared(node: Any, names: set[str] | None = None) -> set[str]:
+    """Every property name the schema declares, anywhere (properties under $defs, items, allOf/anyOf/oneOf,
+    then/else...): the allowlist of string path elements a pointer may show."""
+    names = set() if names is None else names
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                names.update(value)
+            _declared(value, names)
+    elif isinstance(node, list):
+        for item in node:
+            _declared(item, names)
+    return names
+
+
+def _error_pointers(e: jsonschema.ValidationError, declared: set[str]) -> list[str]:
+    """JSON pointers for one error. A string path element is shown only when the schema declares it, else
+    `*` (a key inside an additionalProperties map is input, possibly a secret); array indices stay. A
+    `required` error names each missing field from the SCHEMA's list (never from the input); an extra key
+    is input too, so `additionalProperties` points at its parent object."""
+    base = [x if isinstance(x, int) else (x if x in declared else "*") for x in e.absolute_path]
     if e.validator == "required":
-        return ["/" + "/".join([*base, name]) for name in e.validator_value if name not in e.instance]
-    return ["/" + "/".join(base)]
+        return [
+            "/" + "/".join(map(str, [*base, name])) for name in e.validator_value if name not in e.instance
+        ]
+    return ["/" + "/".join(map(str, base))]
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -379,16 +398,20 @@ def cmd_validate(args: argparse.Namespace) -> int:
         raise HarnessError(EXIT_FAILURE, f"unknown contract: {args.contract}")
     schema = json.loads(path.read_text(encoding="utf-8"))
     try:
-        doc = json.loads(sys.stdin.read())
+        text = sys.stdin.read(MAX_VALIDATE_BYTES + 1)
+        if len(text) > MAX_VALIDATE_BYTES:
+            raise HarnessError(EXIT_USAGE, "input too large")
+        doc = json.loads(text)
     except (ValueError, RecursionError):  # JSONDecodeError and bad UTF-8 are ValueErrors
         raise HarnessError(EXIT_USAGE, "stdin is not one JSON object") from None
     if not isinstance(doc, dict):
         raise HarnessError(EXIT_USAGE, "stdin is not one JSON object")
+    declared = _declared(schema)
     found = sorted(
         {
             (pointer, e.validator)
             for e in jsonschema.Draft202012Validator(schema).iter_errors(doc)
-            for pointer in _error_pointers(e)
+            for pointer in _error_pointers(e, declared)
         }
     )
     if not found:

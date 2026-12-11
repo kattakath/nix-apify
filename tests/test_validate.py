@@ -112,3 +112,33 @@ def test_field_constraints(monkeypatch, capsys, field, bad):
     code, _, err = run(monkeypatch, capsys, json.dumps(doc))
     assert code == 2
     assert f"/{field}" in err
+
+
+def test_input_supplied_keys_are_never_echoed(monkeypatch, capsys):
+    doc = {"events": {SECRET: "x"}}
+    code, out, err = run(monkeypatch, capsys, json.dumps(doc), contract="actor-lock.v1")
+    assert code == 2
+    assert "A1b2C3d4" not in out + err
+    assert "/events/*: type" in err
+
+
+def test_declared_keys_stay_in_pointers(monkeypatch, capsys):
+    doc = valid()
+    doc["verdict"] = 5
+    _, _, err = run(monkeypatch, capsys, json.dumps(doc))
+    assert "/verdict: enum" in err
+
+
+def test_array_indices_are_kept(monkeypatch, capsys):
+    doc = valid()
+    doc["risks"] = ["ok", 3]
+    _, _, err = run(monkeypatch, capsys, json.dumps(doc))
+    assert "/risks/1: type" in err
+
+
+def test_oversize_stdin_exits_2(monkeypatch, capsys):
+    big = json.dumps({"risks": ["x" * 1024] * 1100})
+    code, out, err = run(monkeypatch, capsys, big)
+    assert code == 2
+    assert "input too large" in err
+    assert out == ""
