@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 
@@ -136,6 +137,25 @@ def _first(v: Any) -> Any:
     return v[0] if v else None
 
 
+def _str(v: Any) -> str:
+    """A number as a plain decimal string (never an exponent: 1e-7 -> "0.0000001", 3.0 -> "3"); a string as
+    is; a bool as "true"/"false". NaN, infinities, lists and objects are errors."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        if not math.isfinite(v):
+            raise TransformError("str: not finite")
+        s = format(Decimal(repr(v)), "f")
+        if "." in s:
+            s = s.rstrip("0").rstrip(".")
+        return "0" if s == "-0" else s
+    raise TransformError("str: not a scalar")
+
+
 def get_path(item: Any, path: str) -> Any:
     """Dotted path; list segments are indexes. Missing anything -> None."""
     cur = item
@@ -186,6 +206,7 @@ TRANSFORMS: dict[str, Callable] = {
     "list": _list,
     "lower": _lower,
     "first": _first,
+    "str": _str,
     "coalesce": _coalesce,
     "const": _const,
 }

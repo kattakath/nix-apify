@@ -10,7 +10,7 @@ NOW = datetime(2026, 12, 11, 0, 0, tzinfo=UTC)
 def test_registry_exact():
     assert set(TRANSFORMS) == {
         "int", "float", "bool", "iso8601", "relative_ago", "minutes_to_s",
-        "list", "lower", "first", "coalesce", "const",
+        "list", "lower", "first", "str", "coalesce", "const",
     }  # fmt: skip
 
 
@@ -152,3 +152,26 @@ def test_source_paths():
     assert source_paths("a.b|int") == ["a.b"]
     assert source_paths("coalesce(a, b)|lower") == ["a", "b"]
     assert source_paths("const(x)") == []
+
+
+# ---- str: numbers to a decimal string, never an exponent ----
+@pytest.mark.parametrize(
+    "v,out",
+    [(3, "3"), (-4, "-4"), (2.5, "2.5"), (1e-7, "0.0000001"), (1e20, "100000000000000000000"),
+     (3.0, "3"), (-0.0, "0"), (10**30, "1000000000000000000000000000000"), ("abc", "abc"), ("", ""),
+     (True, "true"), (False, "false")],
+)  # fmt: skip
+def test_str(v, out):
+    assert TRANSFORMS["str"](v) == out
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), [1], {"a": 1}])
+def test_str_rejects(bad):
+    with pytest.raises(TransformError):
+        TRANSFORMS["str"](bad)
+
+
+def test_str_in_a_pipeline():
+    assert apply("n|str", {"n": 7}) == "7"
+    assert apply("n|str", {"n": None}) is None
+    assert apply("n|str", {}) is None

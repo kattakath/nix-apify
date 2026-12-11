@@ -27,7 +27,7 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   re-checks the live Actor's id and prices before it starts.
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
   fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
-  `list`, `lower`, `first`, `coalesce(a,b)`, `const(x)`). The example consumer proves it: three
+  `list`, `lower`, `first`, `str`, `coalesce(a,b)`, `const(x)`). The example consumer proves it: three
   synthetic Actors with different shapes normalize to one contract
   ([examples/example_consumer](examples/example_consumer), `tests/test_agnostic.py`).
 - **No data in any repository.** Raw rows, records and rejects live under `$<data_env>`; the spend

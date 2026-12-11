@@ -107,7 +107,7 @@ fields = ["videoFileUrl"]
 ```
 
 - **Transforms** are a small fixed set in core (`int`, `float`, `bool`, `iso8601`, `relative_ago`,
-  `minutes_to_s`, `list`, `lower`, `first`, `coalesce(a,b)`, `const(x)`). A new transform is a core
+  `minutes_to_s`, `list`, `lower`, `first`, `str`, `coalesce(a,b)`, `const(x)`). A new transform is a core
   change with a test; a new actor is never one.
 - **Canonical input knobs** (`query`, `queries`, `limit`, `urls`, `sort`, `since_days`, …) are
   declared in `harness.toml`; each profile aliases them. Unknown/unsupported knob → refusal, not
@@ -228,3 +228,4 @@ this table wins. The implementation plan is left as written: it is the record of
 | §5.3 CLI table | the commands listed there | also `profile validate` (offline), `cli spec` (renders `docs/cli.md`) and `claude-md` (writes `AGENTS.md`) | R35 |
 | §3 secrets | the token is read only via `secret exec` | the CLI reads the token from the environment variable `harness.toml` names (default `APIFY_TOKEN`); `secret exec` is one optional way to set it, used by `apps.refresh` | wording |
 | §8 weakest assumption | profiles + a fixed transform set cover real Actors | still the bet. Known gap from the example consumer: a value that must become a boolean by equality (for example a quality label to a flag) needs a source field already shaped as 1/0; there is no `eq(x)` transform yet | wording |
+| §5.2 transforms (2026-12-11, from consumer feedback) | no way to turn a numeric id into the string a contract requires | `str`: an int or float becomes a plain decimal string, never an exponent (`3` → `"3"`, `2.5` → `"2.5"`, `1e-7` → `"0.0000001"`, an integral float `3.0` → `"3"`); a string passes through; a bool becomes `"true"`/`"false"`; null stays null; NaN, an infinity, a list or an object rejects the row (`transform:<field>`) | consumer feedback |
