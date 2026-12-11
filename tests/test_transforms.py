@@ -1,0 +1,104 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from nix_apify.transforms import TRANSFORMS, TransformError, apply
+
+NOW = datetime(2026, 12, 11, 0, 0, tzinfo=UTC)
+
+
+def test_registry_exact():
+    assert set(TRANSFORMS) == {
+        "int", "float", "bool", "iso8601", "relative_ago", "minutes_to_s",
+        "list", "lower", "first", "coalesce", "const",
+    }  # fmt: skip
+
+
+def test_int_float():
+    assert TRANSFORMS["int"]("12") == 12
+    assert TRANSFORMS["int"](12.0) == 12
+    assert TRANSFORMS["float"]("1.5") == 1.5
+    with pytest.raises(TransformError):
+        TRANSFORMS["int"]("abc")
+
+
+@pytest.mark.parametrize(
+    "v,out",
+    [(True, True), ("Yes", True), ("TRUE", True), ("1", True), (1, True),
+     (False, False), ("no", False), ("false", False), ("0", False), (0, False)],
+)  # fmt: skip
+def test_bool(v, out):
+    assert TRANSFORMS["bool"](v) is out
+
+
+def test_bool_rejects_garbage():
+    with pytest.raises(TransformError):
+        TRANSFORMS["bool"]("maybe")
+    with pytest.raises(TransformError):
+        TRANSFORMS["bool"](2)
+
+
+def test_iso8601_roundtrip_and_tz():
+    assert TRANSFORMS["iso8601"]("2026-12-01T10:00:00Z") == "2026-12-01T10:00:00Z"
+    assert TRANSFORMS["iso8601"]("2026-12-01T12:00:00+02:00") == "2026-12-01T10:00:00Z"
+    assert TRANSFORMS["iso8601"]("2026-12-01") == "2026-12-01T00:00:00Z"
+    with pytest.raises(TransformError):
+        TRANSFORMS["iso8601"]("not a date")
+
+
+def test_relative_ago():
+    f = TRANSFORMS["relative_ago"]
+    assert f("3 days ago", now=NOW) == "2026-12-08T00:00:00Z"
+    assert f("an hour ago", now=NOW) == "2026-12-10T23:00:00Z"
+    assert f("a day ago", now=NOW) == "2026-12-10T00:00:00Z"
+    assert f("2 weeks ago", now=NOW) == "2026-11-27T00:00:00Z"
+    assert f("30 seconds ago", now=NOW) == "2026-12-10T23:59:30Z"
+    assert f("yesterday", now=NOW) == "2026-12-10T00:00:00Z"
+    with pytest.raises(TransformError):
+        f("someday", now=NOW)
+
+
+def test_relative_ago_uses_module_clock(monkeypatch):
+    from nix_apify import transforms
+
+    monkeypatch.setattr(transforms, "_now", lambda: NOW)
+    assert TRANSFORMS["relative_ago"]("1 day ago") == "2026-12-10T00:00:00Z"
+
+
+def test_minutes_to_s():
+    assert TRANSFORMS["minutes_to_s"]("12") == 720
+    assert TRANSFORMS["minutes_to_s"](1.5) == 90
+
+
+def test_list_lower_first():
+    assert TRANSFORMS["list"]("a") == ["a"]
+    assert TRANSFORMS["list"](["a"]) == ["a"]
+    assert TRANSFORMS["lower"]("AbC") == "abc"
+    assert TRANSFORMS["first"](["x", "y"]) == "x"
+    assert TRANSFORMS["first"]([]) is None
+
+
+def test_apply_paths_and_chain():
+    item = {"stats": {"views": "7"}, "tags": ["Q", "r"], "n": None}
+    assert apply("stats.views|int", item) == 7
+    assert apply("tags.0|lower", item) == "q"
+    assert apply("tags|first|lower", item) == "q"
+    assert apply("missing.path", item) is None
+    assert apply("missing.path|int", item) is None  # transforms skipped on None
+    assert apply("n|int", item) is None
+
+
+def test_apply_coalesce_const():
+    item = {"a": None, "b": "x", "c": "y"}
+    assert apply("coalesce(a,b,c)", item) == "x"
+    assert apply("coalesce(a,zz)", item) is None
+    assert apply("const(5)", item) == 5
+    assert apply("const(1.5)", item) == 1.5
+    assert apply("const(true)", item) is True
+    assert apply("const(hello)", item) == "hello"
+    assert apply("coalesce(a,b)|lower", {"b": "X"}) == "x"
+
+
+def test_apply_unknown_transform():
+    with pytest.raises(TransformError):
+        apply("a|nope", {"a": 1})

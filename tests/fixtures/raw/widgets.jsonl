@@ -1,0 +1,5 @@
+{"id": "w1", "title": "plain widget", "url": "https://example.invalid/w/1", "stats": {"length": "12"}, "posted": "2026-12-01T10:00:00Z", "isHd": "yes", "tagList": "alpha", "internalBlobUrl": "https://example.invalid/blob/1"}
+{"id": "w2", "title": "blocked widget", "url": "https://example.invalid/w/2", "stats": {"length": "5"}, "posted": "2026-12-02T10:00:00Z", "isHd": false, "tagList": ["a", "b"]}
+{"id": "w3", "title": "errored widget", "error": "upstream failed", "stats": {"length": "1"}, "posted": "2026-12-02T10:00:00Z", "isHd": true}
+{"id": "w4", "title": "bad duration widget", "stats": {"length": "abc"}, "posted": "2026-12-02T10:00:00Z", "isHd": true}
+{"id": "w5", "title": "missing date widget", "stats": {"length": "3"}, "isHd": true, "tagList": ["a"]}
