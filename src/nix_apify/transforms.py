@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -23,9 +25,9 @@ def _int(v: Any) -> int:
         if isinstance(v, int):
             return v
         f = float(str(v).strip()) if isinstance(v, str) else float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise TransformError("int: not a number") from None
-    if f != f or f in (float("inf"), float("-inf")) or not f.is_integer():
+    if not math.isfinite(f) or not f.is_integer():
         raise TransformError("int: not integral")
     return int(f)
 
@@ -34,9 +36,12 @@ def _float(v: Any) -> float:
     if isinstance(v, bool):
         raise TransformError("float: bool")
     try:
-        return float(v.strip() if isinstance(v, str) else v)
-    except (TypeError, ValueError):
+        f = float(v.strip() if isinstance(v, str) else v)
+    except (TypeError, ValueError, OverflowError):
         raise TransformError("float: not a number") from None
+    if not math.isfinite(f):
+        raise TransformError("float: not finite")
+    return f
 
 
 _TRUE = {"true", "yes", "1"}
@@ -102,11 +107,17 @@ def _relative_ago(v: Any, now: datetime | None = None) -> str:
     if not m:
         raise TransformError("relative_ago: unparseable")
     n = 1 if m.group(1) in ("a", "an") else int(m.group(1))
-    return _fmt(base - n * _UNITS[m.group(2)])
+    try:
+        return _fmt(base - n * _UNITS[m.group(2)])
+    except (OverflowError, ValueError):
+        raise TransformError("relative_ago: out of range") from None
 
 
 def _minutes_to_s(v: Any) -> int:
-    return round(_float(v) * 60)
+    try:
+        return round(_float(v) * 60)
+    except (OverflowError, ValueError):
+        raise TransformError("minutes_to_s: out of range") from None
 
 
 def _list(v: Any) -> list:
@@ -154,9 +165,14 @@ def _const(raw: str) -> Any:
         return s == "true"
     for cast in (int, float):
         try:
-            return cast(s)
+            n = cast(s)
         except ValueError:
-            pass
+            continue
+        if isinstance(n, float) and not math.isfinite(n):
+            raise TransformError("const: not finite")
+        return n
+    if s.lower() in ("nan", "inf", "-inf", "+inf", "infinity", "-infinity"):
+        raise TransformError("const: not finite")
     return s
 
 
@@ -174,25 +190,94 @@ TRANSFORMS: dict[str, Callable] = {
     "const": _const,
 }
 
-_CALL = re.compile(r"^(coalesce|const)\((.*)\)$", re.S)
+_CALL = re.compile(r"^(coalesce|const)\((.*?)\)(?:\|(.*))?$", re.S)
 _VALUE_TRANSFORMS = {k for k in TRANSFORMS if k not in ("coalesce", "const")}
 
 
-def apply(spec: str, item: dict) -> Any:
-    """Evaluate `head|t1|t2` against a raw item. None short-circuits the transforms."""
-    head, *chain = spec.split("|")
-    head = head.strip()
-    m = _CALL.match(head)
-    if m and m.group(1) == "const":
-        value = _const(m.group(2))
-    elif m:
-        value = _coalesce(item, *(p.strip() for p in m.group(2).split(",")))
+@dataclass(frozen=True)
+class Spec:
+    kind: str  # "path" | "coalesce" | "const"
+    args: tuple[str, ...]
+    chain: tuple[str, ...]
+
+
+def parse_spec(spec: str) -> Spec:
+    """Parse `path|t1|t2`, `coalesce(a,b)|t..`, `const(x)|t..`; TransformError if malformed."""
+    if not isinstance(spec, str) or not spec.strip():
+        raise TransformError("empty spec")
+    m = _CALL.match(spec.strip())
+    if m:
+        kind, inner, rest = m.group(1), m.group(2), m.group(3)
+        chain = rest.split("|") if rest is not None else []
+        if kind == "const":
+            if not inner.strip():
+                raise TransformError("const() needs a value")
+            args: tuple[str, ...] = (inner,)
+            _const(inner)  # rejects non-finite literals
+        else:
+            args = tuple(p.strip() for p in inner.split(","))
+            if not all(args):
+                raise TransformError("coalesce() needs non-empty paths")
     else:
-        value = get_path(item, head)
-    for name in (c.strip() for c in chain):
+        head, *chain = spec.split("|")
+        kind, args = "path", (head.strip(),)
+        if "(" in head or ")" in head or not args[0]:
+            raise TransformError(f"malformed source {head.strip()!r}")
+        if not all(args[0].split(".")):
+            raise TransformError(f"malformed source path {head.strip()!r}")
+    names = tuple(c.strip() for c in chain)
+    for name in names:
         if name not in _VALUE_TRANSFORMS:
             raise TransformError(f"unknown transform {name!r}")
-        if value is None:
-            return None
-        value = TRANSFORMS[name](value)
+    return Spec(kind, args, names)
+
+
+def validate_spec(spec: str) -> None:
+    parse_spec(spec)
+
+
+def source_paths(spec: str) -> list[str]:
+    """The raw-item paths a spec reads (const reads none)."""
+    s = parse_spec(spec)
+    return [] if s.kind == "const" else list(s.args)
+
+
+def delete_path(item: Any, path: str) -> None:
+    """Remove a dotted source path from item in place (missing is fine)."""
+    *parents, last = path.strip().split(".")
+    cur = item
+    for seg in parents:
+        if isinstance(cur, dict):
+            cur = cur.get(seg)
+        elif isinstance(cur, list) and seg.isdigit() and int(seg) < len(cur):
+            cur = cur[int(seg)]
+        else:
+            return
+    if isinstance(cur, dict):
+        cur.pop(last, None)
+    elif isinstance(cur, list) and last.isdigit() and int(last) < len(cur):
+        cur[int(last)] = None
+
+
+def apply(spec: str, item: dict) -> Any:
+    """Evaluate a spec against a raw item. None short-circuits the transforms.
+
+    Every failure is a TransformError; no raw ValueError/OverflowError/TypeError escapes.
+    """
+    s = parse_spec(spec)
+    try:
+        if s.kind == "const":
+            value = _const(s.args[0])
+        elif s.kind == "coalesce":
+            value = _coalesce(item, *s.args)
+        else:
+            value = get_path(item, s.args[0])
+        for name in s.chain:
+            if value is None:
+                return None
+            value = TRANSFORMS[name](value)
+    except TransformError:
+        raise
+    except (ValueError, OverflowError, TypeError, ArithmeticError) as e:
+        raise TransformError(f"{type(e).__name__}") from None
     return value

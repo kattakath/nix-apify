@@ -12,6 +12,7 @@ import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_USAGE, HarnessError
+from nix_apify.transforms import TransformError, parse_spec, source_paths
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,25 @@ def _read(path: Path, parse, kind: str):
         raise HarnessError(EXIT_USAGE, f"{path.name} is not valid {kind}: {e}") from None
 
 
+def _reaches(source: str, dropped: str) -> bool:
+    return source == dropped or source.startswith(dropped + ".") or dropped.startswith(source + ".")
+
+
+def _check_map(slug: str, mapping: dict[str, str], drop: list[str]) -> None:
+    for name, spec in mapping.items():
+        try:
+            parse_spec(spec)
+            sources = source_paths(spec)
+        except TransformError as e:
+            raise HarnessError(EXIT_USAGE, f"{slug}: map field {name!r}: {e}") from None
+        for src in sources:
+            for d in drop:
+                if _reaches(src.strip(), d.strip()):
+                    raise HarnessError(
+                        EXIT_USAGE, f"{slug}: map field {name!r} reads {src!r}, which drop removes ({d!r})"
+                    )
+
+
 def load_profile(path: Path) -> Profile:
     path = Path(path)
     raw = _read(path, tomllib.loads, "TOML")
@@ -76,6 +96,8 @@ def load_profile(path: Path) -> Profile:
     mapping = dict(raw["map"])
     drop = list(mapping.pop("drop", {}).get("fields", []))
     inp = raw["input"]
+    slug = path.name.removesuffix(".toml")
+    _check_map(slug, mapping, drop)
     return Profile(
         slug=path.name.removesuffix(".toml"),
         actor=raw["actor"],

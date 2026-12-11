@@ -102,3 +102,53 @@ def test_apply_coalesce_const():
 def test_apply_unknown_transform():
     with pytest.raises(TransformError):
         apply("a|nope", {"a": 1})
+
+
+# ---- fix round 1: crash-proof transforms, spec parsing ----
+def test_nonfinite_rejected():
+    for bad in ("nan", "inf", "-inf", float("nan"), float("inf")):
+        with pytest.raises(TransformError):
+            TRANSFORMS["float"](bad)
+        with pytest.raises(TransformError):
+            TRANSFORMS["minutes_to_s"](bad)
+        with pytest.raises(TransformError):
+            TRANSFORMS["int"](bad)
+    with pytest.raises(TransformError):
+        apply("const(nan)", {})
+    with pytest.raises(TransformError):
+        apply("const(inf)", {})
+
+
+def test_apply_never_leaks_raw_exceptions():
+    with pytest.raises(TransformError):
+        apply("a|relative_ago", {"a": "99999999999 years ago"})
+    with pytest.raises(TransformError):
+        apply("a|minutes_to_s", {"a": 1e308})
+    with pytest.raises(TransformError):
+        apply("a|iso8601", {"a": 1e30})
+    with pytest.raises(TransformError):
+        apply("a|lower", {"a": 5})
+
+
+def test_const_with_pipe_inside_parens():
+    assert apply("const(a|b)", {}) == "a|b"
+    assert apply("const(a|b)|lower", {}) == "a|b"
+
+
+def test_validate_spec():
+    from nix_apify.transforms import validate_spec
+
+    validate_spec("a.b|int|lower")
+    validate_spec("coalesce(a,b)|first")
+    validate_spec("const(5)")
+    for bad in ("a|ini", "a|", "|int", "coalesce(a", "coalesce()", "const()", "const(nan)", "", "a|coalesce"):
+        with pytest.raises(TransformError):
+            validate_spec(bad)
+
+
+def test_source_paths():
+    from nix_apify.transforms import source_paths
+
+    assert source_paths("a.b|int") == ["a.b"]
+    assert source_paths("coalesce(a, b)|lower") == ["a", "b"]
+    assert source_paths("const(x)") == []

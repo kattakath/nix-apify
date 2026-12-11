@@ -45,7 +45,7 @@ def run(tmp_path, entry=None, run_id="run1"):
 
 
 def lines(p):
-    return [json.loads(x) for x in Path(p).read_text().splitlines()]
+    return [json.loads(x) for x in Path(p).read_text(encoding="utf-8").split("\n") if x]
 
 
 def test_error_rows_rejected(tmp_path):
@@ -66,16 +66,80 @@ def test_mapping_reasons_and_kept(tmp_path):
     assert recs[0]["duration_s"] == 12 and recs[0]["hd"] is True and recs[0]["tags"] == ["alpha"]
 
 
-def test_dropped_fields_absent(tmp_path):
-    res, _ = run(tmp_path)
-    for r in lines(res.records_path):
-        assert "internalBlobUrl" not in r
-        assert set(r) <= set(make_profile().map)
-    p = make_profile(map={**make_profile().map, "blob": "internalBlobUrl"}, drop=["blob"])
-    raw = tmp_path / "r2.jsonl"
-    shutil.copy(FIX / "raw" / "widgets.jsonl", raw)
-    res2 = normalize(raw, p, H(tmp_path, None), {"type": "object"}, out_dir=tmp_path / "o2", run_id="x")
-    assert all("blob" not in r for r in lines(res2.records_path))
+def _norm_rows(tmp_path, rows_text, profile, contract=None, out="o"):
+    raw = tmp_path / "rr.jsonl"
+    raw.write_text(rows_text, encoding="utf-8")
+    return normalize(raw, profile, H(tmp_path, None), contract or {"type": "object"},
+                     out_dir=tmp_path / out, run_id="x")  # fmt: skip
+
+
+def test_dropped_source_path_unreachable_by_whole_object_map(tmp_path):
+    p = make_profile(map={"id": "id", "media": "media"}, drop=["media.videoFileUrl"])
+    row = {"id": "a", "media": {"videoFileUrl": "https://example.invalid/v", "keep": 1}}
+    res = _norm_rows(tmp_path, json.dumps(row) + "\n", p)
+    rec = lines(res.records_path)[0]
+    assert rec["media"] == {"keep": 1}
+    assert "example.invalid/v" not in res.records_path.read_text()
+
+
+def test_dropped_top_level_path_unreachable_by_coalesce(tmp_path):
+    p = make_profile(map={"id": "id", "u": "coalesce(nothere,internalBlobUrl)"}, drop=["internalBlobUrl"])
+    res = _norm_rows(tmp_path, json.dumps({"id": "a", "internalBlobUrl": "secret"}) + "\n", p)
+    assert lines(res.records_path) == [{"id": "a", "u": None}]
+
+
+def test_unicode_line_separators_do_not_split_rows(tmp_path):
+    p = make_profile(map={"id": "id", "title": "title"})
+    rows = [{"id": "a", "title": "x\u2028y\u0085z\x0bw"}, {"id": "b", "title": "ok"}]
+    text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    res = _norm_rows(tmp_path, text, p)
+    assert res.kept == 2 and res.rejected == {}
+    assert lines(res.records_path)[0]["title"] == "x\u2028y\u0085z\x0bw"
+
+
+def test_nan_in_raw_row_rejected_not_written(tmp_path):
+    p = make_profile(map={"id": "id", "meta": "meta"})
+    text = '{"id": "a", "meta": {"v": NaN}}\n{"id": "b", "meta": {}}\n'
+    res = _norm_rows(tmp_path, text, p)
+    assert res.kept == 1 and res.rejected == {"encode": 1}
+    assert "NaN" not in res.records_path.read_text()
+
+
+def test_transform_failure_of_any_kind_is_a_row_reject(tmp_path):
+    p = make_profile(map={"id": "id", "x": "n|minutes_to_s", "y": "t|relative_ago"})
+    text = '{"id": "a", "n": "nan", "t": "1 day ago"}\n{"id": "b", "n": 1, "t": "99999999999 years ago"}\n'
+    res = _norm_rows(tmp_path, text, p)
+    assert res.kept == 0 and res.rejected == {"transform:x": 1, "transform:y": 1}
+
+
+def test_rejects_renamed_before_records(tmp_path, monkeypatch):
+    import os
+
+    order = []
+    real = os.replace
+    monkeypatch.setattr(
+        "nix_apify.normalize.os.replace",
+        lambda a, b: (order.append(Path(b).parent.parent.parent.name), real(a, b))[1],
+    )
+    run(tmp_path)
+    assert order == ["rejects", "records"]
+
+
+def test_failed_publish_leaves_no_records_and_no_tmp(tmp_path, monkeypatch):
+    import os
+
+    real = os.replace
+
+    def flaky(a, b):
+        if "rejects" in str(b):
+            raise OSError("disk full")
+        real(a, b)
+
+    monkeypatch.setattr("nix_apify.normalize.os.replace", flaky)
+    with pytest.raises(OSError):
+        run(tmp_path)
+    assert not list(tmp_path.rglob("*.tmp"))
+    assert not list((tmp_path / "out" / "records").rglob("*.jsonl"))
 
 
 def test_filter_rejects_with_rule_ids(tmp_path):

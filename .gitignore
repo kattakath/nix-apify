@@ -27,4 +27,4 @@ __pycache__/
 # Subagent-driven-development working notes
 .superpowers/
 # synthetic widget fixtures are not data
-!tests/fixtures/**/*.jsonl
+!/tests/fixtures/**/*.jsonl

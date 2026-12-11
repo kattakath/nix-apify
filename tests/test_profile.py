@@ -108,3 +108,36 @@ def test_profile_empty_events_refused(tmp_path):
     with pytest.raises(HarnessError) as e:
         load_profile(p)
     assert e.value.code == 2
+
+
+def test_unknown_transform_names_field_and_transform(tmp_path):
+    p = _profile_with(tmp_path, "weightGrams|int", "weightGrams|ini")
+    with pytest.raises(HarnessError) as e:
+        load_profile(p)
+    assert e.value.code == EXIT_USAGE and "weight_g" in e.value.msg and "ini" in e.value.msg
+
+
+def test_malformed_coalesce_refused(tmp_path):
+    p = _profile_with(tmp_path, '"weightGrams|int"', '"coalesce(a|int"')
+    with pytest.raises(HarnessError) as e:
+        load_profile(p)
+    assert e.value.code == EXIT_USAGE and "weight_g" in e.value.msg
+
+
+@pytest.mark.parametrize(
+    "spec", ["internalBlobUrl", "coalesce(x,internalBlobUrl)|lower", "internalBlobUrl.sub"]
+)
+def test_map_referencing_dropped_path_refused(tmp_path, spec):
+    p = _profile_with(tmp_path, '"weightGrams|int"', f'"{spec}"')
+    with pytest.raises(HarnessError) as e:
+        load_profile(p)
+    assert e.value.code == EXIT_USAGE and "weight_g" in e.value.msg and "internalBlobUrl" in e.value.msg
+
+
+def test_whole_object_map_covering_dropped_path_refused(tmp_path):
+    p = _profile_with(tmp_path, 'fields = ["internalBlobUrl"]', 'fields = ["media.videoFileUrl"]')
+    p2 = _profile_with(tmp_path, '"weightGrams|int"', '"media"')
+    p.write_text(p2.read_text().replace('fields = ["internalBlobUrl"]', 'fields = ["media.videoFileUrl"]'))
+    with pytest.raises(HarnessError) as e:
+        load_profile(p)
+    assert e.value.code == EXIT_USAGE and "media.videoFileUrl" in e.value.msg
