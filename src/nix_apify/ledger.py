@@ -1,8 +1,10 @@
 """Append-only run ledger ($STATE/ledger.jsonl) with an flock that serialises the cap check.
 
 A `starting`/`started` line carries the per-run cap (the server-enforced `maxTotalChargeUsd`) and the
-projection; a `finished` line fills in the actual. Until then the run counts at its CAP, the only
-enforced worst case (R39). Nothing is ever rewritten. Month = UTC month of the `started` line.
+projection; a `finished` line fills in the actual and the run's charged event counts, and a later
+`settled` line (from `ledger reconcile`) overrides that charge. Until a run's latest charge is SETTLED
+it counts at its CAP, the only enforced worst case (R39). Nothing is ever rewritten. Month = UTC month
+of the `started` line.
 """
 
 from __future__ import annotations
@@ -24,6 +26,23 @@ from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
 
 RUN_ID_RE = re.compile(r"[A-Za-z0-9]{1,64}")
 TERMINAL = ("SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED")
+
+
+def charge_unsettled(charged: Any, counts: Any) -> bool:
+    """A charge figure that cannot be trusted yet: none at all, or $0 while events were charged, or $0
+    with no counts recorded (a line written before counts were kept). `counts` None = not recorded."""
+    if charged is None:
+        return True
+    if charged != 0:
+        return False
+    if not isinstance(counts, dict):
+        return True
+    return any(isinstance(v, int | float) and not isinstance(v, bool) and v > 0 for v in counts.values())
+
+
+def line_unsettled(line: dict[str, Any]) -> bool:
+    """The rule above for a `finished` or `settled` ledger line."""
+    return charge_unsettled(line["charged_usd"], line.get("charged_event_counts"))
 
 
 def validate_run_id(run_id: str) -> str:
@@ -84,9 +103,10 @@ class Ledger:
         return out
 
     def _index(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-        """(runs, intents). run: {"started", "finished"|None}; intent: {"starting", "resolved"}.
+        """(runs, intents). run: {"started", "finished"|None, "settled"|None}; intent: {"starting", "resolved"}.
 
-        First `finished` wins; a started/cancelled line that names no known intent is corruption."""
+        First `finished` wins, the latest `settled` wins; a started/cancelled line that names no known
+        intent, or a finished/settled line that names no started run, is corruption."""
         runs: dict[str, dict[str, Any]] = {}
         intents: dict[str, dict[str, Any]] = {}
         for n, e in enumerate(self.entries(), 1):
@@ -107,12 +127,14 @@ class Ledger:
                     if e["intent_id"] not in intents:
                         raise HarnessError(EXIT_FAILURE, f"ledger line {n}: started names an unknown intent")
                     intents[e["intent_id"]]["resolved"] = True
-                runs[rid] = {"started": e, "finished": None}
+                runs[rid] = {"started": e, "finished": None, "settled": None}
             else:
                 rid = e["run_id"]
                 if rid not in runs:
-                    raise HarnessError(EXIT_FAILURE, f"ledger line {n}: finished without a started line")
-                if runs[rid]["finished"] is None:
+                    raise HarnessError(EXIT_FAILURE, f"ledger line {n}: {kind} without a started line")
+                if kind == "settled":
+                    runs[rid]["settled"] = e
+                elif runs[rid]["finished"] is None:
                     runs[rid]["finished"] = e
         return runs, intents
 
@@ -123,11 +145,16 @@ class Ledger:
         """Intents with neither a `started` nor a `cancelled` line: a run may exist; counted at its cap."""
         return [i["starting"] for i in self._index()[1].values() if not i["resolved"]]
 
+    @staticmethod
+    def charge_line(run: dict[str, Any]) -> dict[str, Any] | None:
+        """The line holding the run's latest charge: its last `settled`, else its `finished`, else None."""
+        return run.get("settled") or run["finished"]
+
     def cost_of(self, run: dict[str, Any]) -> float:
-        """The actual charge once known, else the per-run cap the server enforces (R39)."""
-        fin = run["finished"]
-        if fin is not None and fin["charged_usd"] is not None:
-            return float(fin["charged_usd"])
+        """The settled charge once known, else the per-run cap the server enforces (R39)."""
+        line = self.charge_line(run)
+        if line is not None and not line_unsettled(line):
+            return float(line["charged_usd"])
         return float(run["started"]["cap_usd"])
 
     def _costs(self) -> list[tuple[str, str, float]]:
@@ -175,7 +202,7 @@ class Ledger:
                 found = {
                     "run_id": fin["run_id"],
                     "dataset_id": fin["dataset_id"],
-                    "charged_usd": fin["charged_usd"],
+                    "charged_usd": self.charge_line(r)["charged_usd"],
                     "slug": r["started"]["slug"],
                 }
         return found
@@ -188,3 +215,24 @@ class Ledger:
                 return False
             self.append(finished)
             return True
+
+    def settle(self, settled: dict[str, Any]) -> bool:
+        """Append `settled` when the run is closed and its charge or counts differ from the latest
+        recorded ones (idempotent under concurrent reconcile)."""
+        with self.locked():
+            run = self.runs().get(settled["run_id"])
+            if run is None or run["finished"] is None:
+                return False
+            line = self.charge_line(run)
+            if same_charge(line, settled):
+                return False
+            self.append(settled)
+            return True
+
+
+def same_charge(line: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Equal charge and equal recorded counts (a missing counts field differs from `{}`)."""
+    a, b = line["charged_usd"], other["charged_usd"]
+    if (a is None) != (b is None) or (a is not None and abs(float(a) - float(b)) > 1e-9):
+        return False
+    return line.get("charged_event_counts") == other.get("charged_event_counts")

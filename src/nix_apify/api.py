@@ -123,7 +123,7 @@ class ApifyApi:
                     msg += _UNKNOWN
                 # a 4xx (bar 408/429) was rejected before any run could start
                 rejected = 400 <= status < 500 and status not in (408, 429)
-                raise HarnessError(EXIT_FAILURE, msg, unprocessed=rejected) from None
+                raise HarnessError(EXIT_FAILURE, msg, unprocessed=rejected, status=status) from None
             except (urllib.error.URLError, http.client.HTTPException, ValueError, OSError) as err:
                 reason = getattr(err, "reason", err)
                 refused = isinstance(reason, ConnectionRefusedError)

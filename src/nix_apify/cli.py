@@ -24,7 +24,16 @@ from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile, profile_slugs, validate_profile
 from nix_apify.profile_add import add as profile_add
 from nix_apify.profile_add import check as profile_check
-from nix_apify.runner import fetch, reconcile, refresh, resolve_intent, revalidate_plan, run, utc_now
+from nix_apify.runner import (
+    fetch,
+    reconcile,
+    refresh,
+    resolve_intent,
+    revalidate_plan,
+    run,
+    settle_month,
+    utc_now,
+)
 
 DEFAULT_PROG = "nix-apify"
 JSON_MONTHS = 12  # `ledger --json` shows the last 12 months; the text output shows all
@@ -70,7 +79,9 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     rf.add_argument("--fresh", action="store_true")
     rf.add_argument("--json", action="store_true")
     lg = sub.add_parser(
-        "ledger", help="per-month totals and open runs; `reconcile` closes finished open runs"
+        "ledger",
+        help="per-month totals and open runs; `reconcile` closes finished open runs and re-reads this "
+        "month's closed runs, recording a changed charge (an unsettled one counts at its cap)",
     )
     lg.add_argument("action", nargs="?", choices=["reconcile", "resolve"])
     lg.add_argument("intent_id", nargs="?", help="with `resolve`: the open intent to resolve")
@@ -233,8 +244,11 @@ def cmd_ledger(args: argparse.Namespace) -> int:
             run_id=args.run_id,
             lock_for=lambda slug: load_lock(actors / f"{_slug(slug)}.lock.json"),
         )
+    report = None
     if args.action == "reconcile":
-        closed = reconcile(ledger, _api(harness))
+        api = _api(harness)
+        closed = reconcile(ledger, api, now=utc_now)
+        report = settle_month(ledger, api, now=utc_now)
     months = {m: round(v, 5) for m, v in sorted(ledger.months().items())}
     open_runs = len(ledger.open_runs())
     intents = [i["intent_id"] for i in ledger.open_intents()]
@@ -247,9 +261,14 @@ def cmd_ledger(args: argparse.Namespace) -> int:
     }
     lines = [f"{m}: ${v:.5f}" for m, v in months.items()] + [f"open runs: {open_runs}"]
     lines += [f"open intent (outcome unknown): {i}" for i in intents[:10]]
-    if args.action == "reconcile":
-        summary["closed"] = len(closed)
+    if report is not None:
+        summary.update(
+            closed=len(closed), checked=report.checked, settled=report.settled, unsettled=report.unsettled
+        )
         lines.append(f"closed: {len(closed)}")
+        lines.append(
+            f"checked: {report.checked}, settled: {report.settled}, still unsettled: {report.unsettled}"
+        )
     return _emit(args, summary, lines)
 
 

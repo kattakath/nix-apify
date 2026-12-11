@@ -2,13 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/kattakath/nix-apify/schemas/ledger-entry.v1.json",
   "title": "ledger-entry.v1",
-  "description": "One line of the append-only run ledger: an intent to start (write-ahead), the run started or the intent cancelled, and the run finished with its actual charge.",
+  "description": "One line of the append-only run ledger: an intent to start (write-ahead), the run started or the intent cancelled, the run finished with its charge and charged event counts, and a later settled re-read of that charge.",
   "$defs": {
     "ts": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
     "run_id": { "type": "string", "pattern": "^[A-Za-z0-9]{1,64}$" },
     "intent_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "slug": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
-    "plan_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+    "plan_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "charged_event_counts": {
+      "description": "The run's chargedEventCounts: event name -> times charged. $0 with any count > 0 is an unsettled charge.",
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "additionalProperties": { "type": "number", "minimum": 0 }
+    }
   },
   "oneOf": [
     {
@@ -56,6 +63,7 @@
       }
     },
     {
+      "description": "The run ended. charged_event_counts is absent only on lines written before it was recorded; such a line at $0 counts at the cap until settled.",
       "type": "object",
       "additionalProperties": false,
       "required": ["event", "ts", "run_id", "status", "charged_usd", "dataset_id"],
@@ -65,7 +73,21 @@
         "run_id": { "$ref": "#/$defs/run_id" },
         "status": { "enum": ["SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"] },
         "charged_usd": { "type": ["number", "null"], "minimum": 0 },
-        "dataset_id": { "type": ["string", "null"], "minLength": 1 }
+        "dataset_id": { "type": ["string", "null"], "minLength": 1 },
+        "charged_event_counts": { "$ref": "#/$defs/charged_event_counts" }
+      }
+    },
+    {
+      "description": "A later re-read of a finished run's charge (`ledger reconcile`). The latest one overrides the finished charge; the unsettled rule still applies to it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "ts", "run_id", "charged_usd", "charged_event_counts"],
+      "properties": {
+        "event": { "const": "settled" },
+        "ts": { "$ref": "#/$defs/ts" },
+        "run_id": { "$ref": "#/$defs/run_id" },
+        "charged_usd": { "type": ["number", "null"], "minimum": 0 },
+        "charged_event_counts": { "$ref": "#/$defs/charged_event_counts" }
       }
     }
   ]

@@ -11,7 +11,7 @@ Do not edit. `nix-apify cli spec --format md --check <this file>` fails on drift
 | `cli` | this CLI described: the command and flag tree (offline) |
 | `cli spec` | every command, argument and exit code; md renders docs/cli.md |
 | `fetch` | download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl, and its run context (finishedAt, read by normalize) to <run-id>.run.json |
-| `ledger` | per-month totals and open runs; `reconcile` closes finished open runs |
+| `ledger` | per-month totals and open runs; `reconcile` closes finished open runs and re-reads this month's closed runs, recording a changed charge (an unsettled one counts at its cap) |
 | `normalize` | map, filter and validate a run's raw rows (offline; the run's fetched context, never the clock) |
 | `plan` | resolve input, project worst-case cost, write a plan file (offline) |
 | `profile` | add a profile from a live Actor, check it for drift, or validate it offline |

@@ -20,7 +20,9 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
 - **Hard caps.** Every paid run pins the Actor build and sends its per-run cap as
   `maxTotalChargeUsd`. The projected worst case must fit that cap, **and** the month-to-date total
   plus the full per-run cap must fit `harness.toml [budget] monthly_usd`, or the run is refused
-  (exit 3) before any spend. A run counts at its cap until its actual charge is known.
+  (exit 3) before any spend. A run counts at its cap until its actual charge is known and settled:
+  a charge of $0 while the run reports charged events is not settled yet, and `ledger reconcile`
+  re-reads this month's runs to record the charge once it lands.
 - **Pay-per-event only.** Any other pricing model, or platform usage billed to the user, is refused
   (exit 4). A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
   schemas, prices and minimum charge cap; `profile check` reports drift (exit 5), and every paid run
@@ -91,7 +93,7 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl`, its run context (finish time) to `<run-id>.run.json` |
 | `nix-apify normalize <run-id>` | offline | map, filter and validate the raw rows into records + rejects; same raw + run context → same bytes |
 | `nix-apify refresh <slug>` | **paid** | plan, run, fetch and normalize in one step |
-| `nix-apify ledger [reconcile\|resolve]` | offline / read-only | month totals, open runs; close or resolve them |
+| `nix-apify ledger [reconcile\|resolve]` | offline / read-only | month totals, open runs; close or resolve them, and settle this month's charges |
 | `nix-apify spend [--month YYYY-MM]` | offline | dollars per profile for a month |
 | `nix-apify cli spec [--format md]` | offline | this command tree; `md` renders `docs/cli.md` |
 | `nix-apify claude-md [--check]` | offline | write a consumer's `AGENTS.md` from its `CLAUDE.md` + profiles |

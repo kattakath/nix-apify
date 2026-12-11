@@ -26,8 +26,9 @@ EXIT_CODES: dict[int, str] = {
 class HarnessError(Exception):
     """A refusal that maps to a process exit code. `msg` never carries a secret or a path."""
 
-    def __init__(self, code: int, msg: str, *, unprocessed: bool = False) -> None:
+    def __init__(self, code: int, msg: str, *, unprocessed: bool = False, status: int | None = None) -> None:
         super().__init__(msg)
         self.code = code
         self.msg = msg
         self.unprocessed = unprocessed  # a failed API call the server provably did not act on
+        self.status = status  # the HTTP status of a failed API call, when there was one

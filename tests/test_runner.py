@@ -22,7 +22,7 @@ from nix_apify.errors import (
 from nix_apify.ledger import Ledger
 from nix_apify.plan import make_plan
 from nix_apify.profile import load_lock, load_profile
-from nix_apify.runner import fetch, reconcile, resolve_intent, revalidate_plan, run
+from nix_apify.runner import fetch, reconcile, resolve_intent, revalidate_plan, run, settle_month
 
 FIX = Path(__file__).parent / "fixtures" / "profiles"
 KNOBS = ["query", "limit", "urls"]
@@ -811,3 +811,210 @@ def test_cli_refresh_posts_pinned_build_and_cap(consumer, stub_api, monkeypatch,
     args = ["--harness", str(consumer), "refresh", "widget-finder", "--in", "limit=10"]
     assert cli.main(args) == 0, capsys.readouterr().err
     assert _paid_query(stub_api, lock) == {"build": lock.build_number, "maxTotalChargeUsd": "0.5"}
+
+
+# --- B1: an unsettled charge counts at the cap; reconcile settles finished runs -------------------
+RUN_PATH = f"/actor-runs/{RUN_ID}"
+
+
+def _charged(usage, counts):
+    body = _run_body("SUCCEEDED", usage)
+    body["data"]["chargedEventCounts"] = counts
+    return body
+
+
+def _replies(stub, *bodies):
+    stub._routes[("GET", RUN_PATH)] = []  # replace the run reply queue (the last one repeats)
+    for b in bodies:
+        stub.register("GET", RUN_PATH, b)
+
+
+def _reconcile_all(ledger, api, **kw):
+    kw.setdefault("now", lambda: NOW)
+    kw.setdefault("sleep", lambda s: None)
+    return reconcile(ledger, api, **kw), settle_month(ledger, api, now=kw["now"])
+
+
+def test_zero_charge_with_counted_events_finishes_at_cap(plan, profile, lock, harness, api, ledger, stub_api):
+    # (a) every re-read says $0 but 10 result events were charged: the charge has not landed yet
+    _wire(stub_api)
+    _replies(stub_api, _charged(0, {"widget-result": 10}))
+    res = _go(plan, profile, lock, harness, api, ledger, settle_s=1)
+    fin = [e for e in ledger.entries() if e["event"] == "finished"][0]
+    assert fin["charged_usd"] == 0 and fin["charged_event_counts"] == {"widget-result": 10}
+    assert res.charged_usd == 0
+    assert len(stub_api.calls("GET", RUN_PATH)) == 1 + 1 + 3  # wait, settle re-read, 3 more polls
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)  # the CAP, not 0
+    # (b) the charge lands: reconcile appends `settled` and MTD drops to the actual
+    _replies(stub_api, _charged(0.08, {"widget-result": 10}))
+    closed, rep = _reconcile_all(ledger, api)
+    assert closed == [] and (rep.checked, rep.settled, rep.unsettled) == (1, 1, 0)
+    settled = [e for e in ledger.entries() if e["event"] == "settled"]
+    assert len(settled) == 1 and settled[0]["charged_usd"] == pytest.approx(0.08)
+    assert settled[0]["charged_event_counts"] == {"widget-result": 10}
+    assert ledger.month_to_date(NOW) == pytest.approx(0.08)
+    # (c) nothing changed live: a second reconcile appends nothing
+    n = len(ledger.entries())
+    _closed, rep = _reconcile_all(ledger, api)
+    assert len(ledger.entries()) == n and (rep.checked, rep.settled, rep.unsettled) == (1, 0, 0)
+
+
+def test_post_terminal_poll_catches_the_charge(plan, profile, lock, harness, api, ledger, stub_api):
+    # (d) $0 at the end and at the settle re-read, $0.08 on the first extra poll: no cap needed
+    _wire(stub_api)
+    b0 = _charged(0, {"widget-result": 10})
+    _replies(stub_api, b0, b0, _charged(0.08, {"widget-result": 10}))
+    slept = []
+    res = _go(plan, profile, lock, harness, api, ledger, sleep=slept.append, settle_s=7)
+    assert res.charged_usd == pytest.approx(0.08) and slept.count(7) == 2
+    assert len(stub_api.calls("GET", RUN_PATH)) == 3
+    assert ledger.month_to_date(NOW) == pytest.approx(0.08)
+
+
+def test_settle_polls_are_injectable(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api)
+    _replies(stub_api, _charged(0, {"widget-result": 1}))
+    _go(plan, profile, lock, harness, api, ledger, settle_polls=0)
+    assert len(stub_api.calls("GET", RUN_PATH)) == 2
+
+
+def test_zero_charge_with_no_counted_events_is_settled(ledger):
+    ledger.append(_started("z1"))
+    ledger.append({**_finished("z1", charged=0.0), "charged_event_counts": {}})
+    assert ledger.month_to_date(NOW) == 0
+    ledger.append(_started("z2"))
+    ledger.append({**_finished("z2", charged=0.0), "charged_event_counts": {"widget-result": 0}})
+    assert ledger.month_to_date(NOW) == 0
+
+
+def test_legacy_zero_finished_counts_cap_until_settled(ledger, api, stub_api):
+    # (e) a line written before counts were recorded: $0 is not trusted
+    ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
+    ledger.append(_finished(RUN_ID, charged=0.0))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+    assert ledger.spend("2026-12") == {"widget-finder": pytest.approx(0.5)}
+    _replies(stub_api, _charged(0.03, {"widget-result": 3}))
+    _closed, rep = _reconcile_all(ledger, api)
+    assert (rep.checked, rep.settled, rep.unsettled) == (1, 1, 0)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.03)
+    assert ledger.months()["2026-12"] == pytest.approx(0.03)
+    assert ledger.spend("2026-12") == {"widget-finder": pytest.approx(0.03)}
+
+
+def test_settled_line_obeys_the_unsettled_rule(ledger):
+    ledger.append(_started("u1"))
+    ledger.append(_finished("u1", charged=0.2))
+    ledger.append(
+        {"event": "settled", "ts": "2026-12-03T00:00:00Z", "run_id": "u1", "charged_usd": 0.0,
+         "charged_event_counts": {"widget-result": 4}}
+    )  # fmt: skip
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)  # latest line wins, and it is unsettled
+    ledger.append(
+        {"event": "settled", "ts": "2026-12-04T00:00:00Z", "run_id": "u1", "charged_usd": 0.04,
+         "charged_event_counts": {"widget-result": 4}}
+    )  # fmt: skip
+    assert ledger.month_to_date(NOW) == pytest.approx(0.04)
+
+
+def test_settled_without_a_started_line_is_corruption(ledger):
+    ledger.append(
+        {"event": "settled", "ts": "2026-12-03T00:00:00Z", "run_id": "ghost", "charged_usd": 0.1,
+         "charged_event_counts": {}}
+    )  # fmt: skip
+    with pytest.raises(HarnessError) as e:
+        ledger.month_to_date(NOW)
+    assert e.value.code == EXIT_FAILURE and "line 1" in e.value.msg
+
+
+def test_reconcile_reads_only_this_months_finished_runs(ledger, api, stub_api):
+    ledger.append(_started("prev1", ts="2026-11-20T00:00:00Z"))
+    ledger.append(_finished("prev1", charged=0.0))  # unsettled, but last month: not re-read
+    ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
+    ledger.append(_finished(RUN_ID, charged=0.1))
+    _replies(stub_api, _charged(0.1, {"widget-result": 5}))
+    _closed, rep = _reconcile_all(ledger, api)
+    assert not stub_api.calls("GET", "/actor-runs/prev1")
+    assert rep.checked == 1 and rep.settled == 1  # counts were missing on the old line: now recorded
+    _closed, rep = _reconcile_all(ledger, api)
+    assert rep.settled == 0
+
+
+def test_reconcile_records_a_changed_live_charge(ledger, api, stub_api):
+    ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
+    ledger.append({**_finished(RUN_ID, charged=0.05), "charged_event_counts": {"widget-result": 5}})
+    _replies(stub_api, _charged(0.06, {"widget-result": 6}))
+    _closed, rep = _reconcile_all(ledger, api)
+    assert rep.settled == 1 and ledger.month_to_date(NOW) == pytest.approx(0.06)
+
+
+def test_reconcile_still_unsettled_is_counted(ledger, api, stub_api):
+    ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
+    ledger.append({**_finished(RUN_ID, charged=0.0), "charged_event_counts": {"widget-result": 5}})
+    _replies(stub_api, _charged(0, {"widget-result": 5}))
+    _closed, rep = _reconcile_all(ledger, api)
+    assert (rep.checked, rep.settled, rep.unsettled) == (1, 0, 1)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+
+
+def test_reconcile_skips_a_run_that_is_gone(ledger, api, stub_api):
+    # the stub answers 404 for an unregistered run: that run keeps its line, the others still settle
+    ledger.append(_started("goneRun1", ts="2026-12-02T00:00:00Z"))
+    ledger.append(_finished("goneRun1", charged=0.0))
+    ledger.append(_started(RUN_ID, ts="2026-12-03T00:00:00Z"))
+    ledger.append(_finished(RUN_ID, charged=0.0))
+    _replies(stub_api, _charged(0.02, {"widget-result": 2}))
+    _closed, rep = _reconcile_all(ledger, api)
+    assert (rep.checked, rep.settled, rep.unsettled) == (2, 1, 1)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5 + 0.02)
+
+
+def test_reconcile_surfaces_an_auth_failure(ledger, api, stub_api):
+    ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
+    ledger.append(_finished(RUN_ID, charged=0.0))
+    stub_api.register("GET", RUN_PATH, {"error": {"type": "token-not-valid"}}, status=401)
+    with pytest.raises(HarnessError) as e:
+        settle_month(ledger, api, now=lambda: NOW)
+    assert e.value.status == 401
+
+
+def test_reconcile_ignores_a_live_run_without_a_charge_figure(ledger, api, stub_api):
+    ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
+    ledger.append({**_finished(RUN_ID, charged=0.05), "charged_event_counts": {"widget-result": 5}})
+    _replies(stub_api, _charged(None, {"widget-result": 5}))
+    _closed, rep = _reconcile_all(ledger, api)
+    assert rep.settled == 0 and ledger.month_to_date(NOW) == pytest.approx(0.05)
+
+
+def test_monthly_check_counts_an_unsettled_run_at_its_cap(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    # (f) $4.50 settled + one run that says $0 with 1 charged event. At $0 the month has $0.50 left,
+    # exactly this plan's cap; at its $0.50 cap the month is full, so the run is refused, unpaid
+    _wire(stub_api)
+    ledger.append(_started("paid"))
+    ledger.append({**_finished("paid", charged=4.5), "charged_event_counts": {"widget-result": 9}})
+    ledger.append(_started("u1"))
+    ledger.append({**_finished("u1", charged=0.0), "charged_event_counts": {"widget-result": 1}})
+    assert plan.cap_usd == pytest.approx(0.5) and harness.monthly_usd == pytest.approx(5.0)
+    assert ledger.month_to_date(NOW) == pytest.approx(5.0)
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_COST
+    assert not stub_api.calls("POST", POST)
+
+
+def test_cli_reconcile_reports_settle_counts(consumer, ledger, stub_api, monkeypatch, capsys):
+    monkeypatch.setattr("nix_apify.cli.utc_now", lambda: NOW)
+    monkeypatch.setenv("APIFY_TOKEN", "tok-test")
+    monkeypatch.setenv("NIX_APIFY_API_BASE", stub_api.base)
+    ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
+    ledger.append({**_finished(RUN_ID, charged=0.0), "charged_event_counts": {"widget-result": 5}})
+    _replies(stub_api, _charged(0.05, {"widget-result": 5}))
+    assert cli.main(["--harness", str(consumer), "ledger", "reconcile", "--json"]) == 0
+    out = capsys.readouterr().out
+    summary = json.loads(out)
+    assert len(out.encode()) <= 1024
+    assert (summary["checked"], summary["settled"], summary["unsettled"]) == (1, 1, 0)
+    assert summary["months"]["2026-12"] == pytest.approx(0.05)
+    assert cli.main(["--harness", str(consumer), "ledger", "reconcile"]) == 0
+    assert "checked: 1, settled: 0, still unsettled: 0" in capsys.readouterr().out
