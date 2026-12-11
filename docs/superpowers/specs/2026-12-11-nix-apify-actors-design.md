@@ -102,12 +102,19 @@ kattakath/<first-actor repo>  from the template: the structured-data extractor
 
 - `apify run` against fixtures locally (no cost).
 - `apify push` → private Actor on the operator's account (via `secret exec`).
-- Cloud test runs of our own Actor go through the **existing** capped path: the Actor gets a normal
-  `actors/<slug>.toml` profile + lock in a consumer (or the Actor repo's own test harness), so `plan` /
-  `run` enforce per-run and monthly caps exactly as for Store Actors. **Weakest assumption:** a private
-  Actor is PPE-priced so the cap applies; if it is left unpriced (compute-billed), `run` refuses it
-  (exit 4) — test runs then need temporary PPE pricing on the private Actor, or a documented
-  compute-billed exception. Builder flags which holds when wiring it.
+- Cloud test runs of our own Actor go through the **existing** capped path (`plan` → `run` → ledger →
+  monthly cap). **Operator decision (2026-12-11): a compute cap.** Running your own private Actor is
+  billed as compute, not PPE, so `maxTotalChargeUsd` does not bind. A second pricing mode, **for the
+  operator's own Actors only**, projects `memory_GB × timeout_h × compute_unit_usd` and sends both
+  `memory` and `timeout` on every run (server-enforced; the run is killed at the timeout). The CU price
+  lives in the lock (from Apify's pricing at lock time, re-checked live like PPE prices; a rise → exit 5).
+  Any other non-PPE actor is still refused (exit 4). Same ledger lines, same unsettled rule (settled when
+  `usageTotalUsd` is reported), same monthly check.
+- **The Actor repo is its own consumer (builder-check call):** the template ships `harness.toml` and a
+  profile + lock for the Actor itself, and uses `lib.mkConsumer`; the repo's monthly budget covers its
+  own test runs.
+- **`actor push` (builder-check call):** runs `push-check`, then `secret exec <item> -- apify push`; the
+  raw `apify push` is the plugin hook's job to ask about. No `actor publish` in Plan 2 (no Store listing).
 
 ### 5.6 The first Actor: structured-data extractor
 
@@ -154,3 +161,8 @@ the first Actor's repo name (proposal: `kattakath/apify-structured-data`, public
 | Cloud test runs reuse the capped `run` path | no second spend path; anti-goal "test runs bypass caps" |
 | Python + extruct for the first Actor | scrape-harness already uses extruct; same language as the core |
 | First Actor's prices deferred to the publish go/no-go | Plan 2 stops at a private push |
+| Template = upstream files **vendored** into `templates/actor/` + a drift check against the pinned `apify/actor-templates` input (bump = reviewed PR) | `flake init` copies one path; vendor + drift check beats a derived template path (simpler, same one-source guarantee) |
+| Extraction code is SDK-free; `import apify` only in `src/main.py`; tests run under Nix with nixpkgs `extruct` + `httpx` | the SDK installs in Apify's Docker build, not Nix; keeps `push-check`'s tests offline |
+| `push-check` scans adult vocab + token-shaped strings; private names stay ci-land's job at landing | the literal list lives outside public repos |
+| `publish-check` is offline-only in Plan 2; its read-only API step (name free, build exists, pricing set) arrives with the Store go/no-go | no Store listing in Plan 2 |
+| Compute-cap mode applies to the operator's own Actors only (owner = the token's user) | keeps the PPE-only rule for third-party Actors |
