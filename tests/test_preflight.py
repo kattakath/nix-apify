@@ -81,6 +81,29 @@ def test_plan_with_a_broken_filter_writes_no_plan_file(tmp_path, example_harness
     assert stub_api.requests == []
 
 
+def test_library_run_preflights_the_filter_itself(tmp_path, example_harness, stub_api, monkeypatch):
+    from nix_apify.api import ApifyApi
+    from nix_apify.config import load_harness
+    from nix_apify.errors import HarnessError
+    from nix_apify.ledger import Ledger
+    from nix_apify.plan import make_plan
+    from nix_apify.profile import load_lock, load_profile
+    from nix_apify.runner import run
+
+    _env(monkeypatch, stub_api, tmp_path)
+    _wire(stub_api)
+    harness = load_harness(_consumer(tmp_path, example_harness, "no_such_filter_module:decide"))
+    profile, lock = load_profile(FIX / "widget-finder.toml"), load_lock(FIX / "widget-finder.lock.json")
+    plan = make_plan(profile, lock, {"query": "gadgets", "limit": "10"}, ["query", "limit", "urls"])
+    api = ApifyApi("tok-test", stub_api.base, sleep=lambda s: None)
+    ledger = Ledger(tmp_path / "state" / "ledger.jsonl")
+    with pytest.raises(HarnessError) as e:
+        run(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == 7
+    assert stub_api.requests == []
+    assert not (tmp_path / "state" / "ledger.jsonl").exists()
+
+
 def test_a_working_filter_lets_refresh_proceed(tmp_path, example_harness, stub_api, monkeypatch):
     _env(monkeypatch, stub_api, tmp_path)
     _wire(stub_api)

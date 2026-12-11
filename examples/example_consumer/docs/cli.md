@@ -19,7 +19,7 @@ Do not edit. `widgets cli spec --format md --check <this file>` fails on drift.
 | `profile check` | compare locks with the live Actors (exit 5 on drift) |
 | `profile validate` | offline: profile + lock load and agree, aliases are declared knobs, the record contract exists and covers the map (exit 2, or 4/5, on the first invalid; every slug is reported) |
 | `refresh` | plan, run, fetch and normalize in one step |
-| `run` | run a stored plan under the per-run and monthly caps |
+| `run` | run a stored plan under the per-run and monthly caps (a filter that cannot load refuses even a free reuse, exit 7) |
 | `spend` | $ per profile for a month |
 | `validate` | offline: one JSON object on stdin against schemas/<contract>.json (exit 0 valid, 2 invalid, 1 unknown contract); errors are pointers, never values |
 

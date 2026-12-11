@@ -179,6 +179,9 @@ def run(
     deadline_s: float = DEFAULT_DEADLINE_S,
     settle_s: float | None = None,
 ) -> RunResult:
+    # library callers cannot skip it; refuses even a free reuse, since the reused rows are normalized next
+    preflight_filter(harness)
+
     def reuse() -> RunResult | None:
         hit = None if fresh else ledger.find_succeeded(plan.plan_hash)
         if hit:

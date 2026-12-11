@@ -80,6 +80,18 @@ def _norm_rows(tmp_path, rows_text, profile, contract=None, out="o"):
                      out_dir=tmp_path / out, run_id="x", run=ctx("x"))  # fmt: skip
 
 
+def test_each_failure_and_non_list_reject_the_row_as_transform_field(tmp_path):
+    p = make_profile(map={"id": "id", "tags": "tags|each(int)"})
+    rows = [
+        {"id": "a", "tags": ["1", "x"]},  # one bad item rejects the whole row
+        {"id": "b", "tags": "notalist"},
+        {"id": "c", "tags": ["1", "2"]},
+    ]
+    res = _norm_rows(tmp_path, "".join(json.dumps(r) + "\n" for r in rows), p)
+    assert res.rejected == {"transform:tags": 2}
+    assert lines(res.records_path) == [{"id": "c", "tags": [1, 2]}]
+
+
 def test_dropped_source_path_unreachable_by_whole_object_map(tmp_path):
     p = make_profile(map={"id": "id", "media": "media"}, drop=["media.videoFileUrl"])
     row = {"id": "a", "media": {"videoFileUrl": "https://example.invalid/v", "keep": 1}}

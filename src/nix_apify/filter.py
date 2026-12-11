@@ -53,7 +53,8 @@ def load_filter(entry: str, python_path: list[Path]) -> Callable[[dict], FilterD
 
 def preflight_filter(harness: Any) -> Callable[[dict], FilterDecision] | None:
     """Load the harness's configured filter (None when there is none). `plan`, `run` and `refresh` call
-    this before any network request, ledger line or plan file, so a filter that cannot load costs nothing."""
+    this before any network request, ledger line or plan file, so a filter that cannot load costs nothing.
+    The later load in `normalize` is a `sys.modules` cache hit, not a re-initialisation."""
     if not harness.filter_entry:
         return None
     return load_filter(harness.filter_entry, harness.python_path)

@@ -49,7 +49,11 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     pl.add_argument("slug")
     pl.add_argument("--in", dest="knobs", action="append", default=[], metavar="K=V")
     pl.add_argument("--json", action="store_true", help="print a small JSON summary")
-    r = sub.add_parser("run", help="run a stored plan under the per-run and monthly caps")
+    r = sub.add_parser(
+        "run",
+        help="run a stored plan under the per-run and monthly caps (a filter that cannot load refuses "
+        "even a free reuse, exit 7)",
+    )
     r.add_argument("--plan-hash", required=True)
     r.add_argument("--fresh", action="store_true", help="ignore a prior successful run of this plan")
     r.add_argument("--json", action="store_true")
