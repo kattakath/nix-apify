@@ -5,7 +5,7 @@
 #   nix fmt               → treefmt (nixfmt + ruff format)
 #   nix flake check       → package build (runs pytest), ruff, gitleaks, formatting,
 #                           toolchain-complete, the generated-file drift checks (files:<path>),
-#                           cli-spec-drift (docs/cli.md), and the example's and template's consumer
+#                           cli-spec-drift (docs/cli.md), filter-python-packages, and the example's and template's consumer
 #                           checks (example-*, template-*: lib.mkConsumer, the same a consumer runs)
 #   lib.mkConsumer        → a consumer flake's apps/packages/checks (nix/consumer.nix)
 #   templates.default     → `nix flake init -t github:kattakath/nix-apify` (templates/consumer)
@@ -55,27 +55,46 @@
         ];
       };
 
+      # The ONE Python package set the CLI is built from (and a consumer's filterPythonPackages picks from).
+      pythonPackages = pkgs: pkgs.python313Packages;
+
       package =
         pkgs:
-        pkgs.python313Packages.buildPythonApplication {
+        (pythonPackages pkgs).buildPythonApplication {
           pname = pyproject.project.name;
           inherit (pyproject.project) version;
           pyproject = true;
           inherit src;
-          build-system = [ pkgs.python313Packages.hatchling ];
-          dependencies = [ pkgs.python313Packages.jsonschema ];
+          build-system = [ (pythonPackages pkgs).hatchling ];
+          dependencies = [ (pythonPackages pkgs).jsonschema ];
           # pytest runs inside the build: the package cannot exist with a red test.
-          nativeCheckInputs = [ pkgs.python313Packages.pytestCheckHook ];
+          nativeCheckInputs = [ (pythonPackages pkgs).pytestCheckHook ];
           # later tasks run a 127.0.0.1 stub HTTP server in pytest; darwin's build sandbox blocks it otherwise
           __darwinAllowLocalNetworking = true;
           meta.mainProgram = "nix-apify";
         };
 
-      # args: { pkgs, harness ? ./harness.toml, secretItems ? { } } (see nix/consumer.nix).
-      # Returns { apps, packages, checks } for a consumer flake to merge.
+      # The CLI with a consumer filter's extra Python packages in its environment (nixpkgs'
+      # overridePythonAttrs: the wrapper's sys.path gains them). Empty -> the core package itself; else the
+      # same tested source re-wrapped, so pytest is not run a second time.
+      packageWith =
+        pkgs: extra:
+        let
+          ps = extra (pythonPackages pkgs);
+        in
+        if ps == [ ] then
+          package pkgs
+        else
+          (package pkgs).overridePythonAttrs (old: {
+            dependencies = old.dependencies ++ ps;
+            doCheck = false;
+          });
+
+      # args: { pkgs, harness ? ./harness.toml, secretItems ? { }, filterPythonPackages ? (ps: [ ]) }
+      # (see nix/consumer.nix). Returns { apps, packages, checks } for a consumer flake to merge.
       mkConsumer = import ./nix/consumer.nix {
         inherit lib;
-        cliFor = package;
+        cliFor = packageWith;
       };
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
@@ -205,6 +224,49 @@
               fi
               touch "$out"
             '';
+
+            # GOES RED WHEN: a consumer's `[filter] entry` module that imports a package named in mkConsumer's
+            # filterPythonPackages (pyyaml, outside the CLI's own closure) fails to load or filter through the
+            # wrapped CLI; or the same filter loads through the DEFAULT mkConsumer (it must stay empty: exit 7).
+            filter-python-packages =
+              let
+                withYaml = mkConsumer {
+                  inherit pkgs;
+                  harness = ./examples/example_consumer/harness.toml;
+                  filterPythonPackages = ps: [ ps.pyyaml ];
+                };
+                cliYaml = lib.getExe withYaml.packages.widgets;
+                cliDefault = lib.getExe example.packages.widgets;
+              in
+              pkgs.runCommandLocal "filter-python-packages" { nativeBuildInputs = [ pkgs.git ]; } ''
+                export HOME="$TMPDIR"; cd "$TMPDIR"
+                fail() { echo "filter-python-packages: $*" >&2; exit 1; }
+                cp -r ${./examples/example_consumer} c; chmod -R u+w c
+                mkdir c/filters
+                cat > c/filters/yaml_rules.py <<'PY'
+                import yaml
+
+                RULES = yaml.safe_load("blocked: [wdg-002]\nrule: Y-1\n")
+
+
+                def decide(row):
+                    hit = row.get("id") in RULES["blocked"]
+                    return (not hit, [RULES["rule"]] if hit else [])
+                PY
+                printf '\n[filter]\nentry = "yaml_rules:decide"\npython_path = ["filters"]\n' >> c/harness.toml
+                git -C c init -q
+                mkdir -p data/raw/alpha
+                cp ${./tests/fixtures/example_raw/alpha.jsonl} data/raw/alpha/r1.jsonl
+                echo '{"id": "r1", "finished_at": "2026-12-11T12:00:00Z", "act_id": "a", "build_number": "1.0"}' \
+                  > data/raw/alpha/r1.run.json
+                export EXAMPLE_DATA="$TMPDIR/data" EXAMPLE_STATE="$TMPDIR/state"
+                cd c
+                ${cliYaml} normalize r1 > ../with-yaml.txt || fail "the filter did not run with filterPythonPackages"
+                grep -qx "rejected filter: 1" ../with-yaml.txt || fail "the filter did not reject wdg-002"
+                rc=0; ${cliDefault} normalize r1 >/dev/null 2>&1 || rc=$?
+                [ "$rc" = 7 ] || fail "the default mkConsumer gave exit $rc, not 7: its Python env is not empty"
+                touch "$out"
+              '';
 
             # GOES RED WHEN: the template's copy of the example's profile, lock or record contract differs
             # from the example's (the example is the one source; scrape-harness's template/example cmp).

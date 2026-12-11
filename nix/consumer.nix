@@ -7,7 +7,7 @@
 #   checks         profiles-valid, cli-spec-drift, agents-md-drift (each proves it can go red)
 {
   lib,
-  cliFor, # pkgs -> the nix-apify package (bin/nix-apify)
+  cliFor, # pkgs -> (ps -> [ python package ]) -> the nix-apify package (bin/nix-apify)
 }:
 {
   pkgs,
@@ -18,6 +18,10 @@
   # The Keychain item NAME (never a value) each secret env var is read from by `apps.refresh`, e.g.
   # { APIFY_TOKEN = "apify:token"; }. `<NAME>_ITEM` in the environment overrides one (as scrape-harness).
   secretItems ? { },
+  # Python packages a `[filter] entry` module imports, picked from the CLI's own package set:
+  # `ps: [ ps.pyyaml ]`. They join the CLI's Python environment (no wrapper of the consumer's own).
+  # Empty by default: the CLI is then the core's package as built and tested.
+  filterPythonPackages ? (_ps: [ ]),
 }:
 assert lib.assertMsg (builtins.pathExists harness)
   "mkConsumer: no harness.toml at ${toString harness}; pass `harness = ./harness.toml;` from the consumer flake";
@@ -26,7 +30,7 @@ let
   inherit ((lib.importTOML harness)) consumer;
   inherit (consumer) cli;
   tokenEnv = consumer.token_env or "APIFY_TOKEN";
-  exe = lib.getExe (cliFor pkgs);
+  exe = lib.getExe (cliFor pkgs filterPythonPackages);
   # the token always; any other name secretItems lists too
   secretNames = lib.unique ([ tokenEnv ] ++ lib.attrNames secretItems);
 
