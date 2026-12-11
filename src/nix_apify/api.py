@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import http.client
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -26,11 +28,12 @@ def api_base_from_env(environ: Mapping[str, str]) -> str:
     if not value:
         return DEFAULT_BASE
     try:
-        host = urllib.parse.urlsplit(value).hostname
+        parts = urllib.parse.urlsplit(value)
+        host, _port = parts.hostname, parts.port
     except ValueError:
-        host = None
-    if host not in LOOPBACK_HOSTS:
-        raise HarnessError(EXIT_USAGE, f"{BASE_ENV} must point at 127.0.0.1, localhost or ::1")
+        parts, host = None, None
+    if parts is None or parts.scheme not in ("http", "https") or host not in LOOPBACK_HOSTS:
+        raise HarnessError(EXIT_USAGE, f"{BASE_ENV} must be an http(s) URL on 127.0.0.1, localhost or ::1")
     return value
 
 
@@ -51,6 +54,18 @@ def input_schema_of(build: dict[str, Any]) -> dict[str, Any]:
     raise HarnessError(EXIT_FAILURE, "build carries no input schema")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every 3xx: urllib would forward the Authorization header to the new host."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+_ERROR_TYPE = re.compile(r"[a-z0-9-]{1,64}")
+_UNKNOWN = ": outcome unknown, check the Apify console before re-running"
+
+
 def _quote(segment: str) -> str:
     return urllib.parse.quote(segment, safe="~")
 
@@ -64,6 +79,9 @@ class ApifyApi:
         sleep: Callable[[float], None] = time.sleep,
         timeout: float = TIMEOUT_S,
     ) -> None:
+        token = token.strip()
+        if not token or any(ord(c) < 33 or ord(c) == 127 for c in token):
+            raise HarnessError(EXIT_USAGE, "API token is empty or malformed")
         self._token = token
         self._base = base.rstrip("/")
         self._sleep = sleep
@@ -86,25 +104,32 @@ class ApifyApi:
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
+        safe = method != "POST"  # a POST may have been processed: retry only provably-unprocessed ones
         for attempt in range(ATTEMPTS + 1):
             req = urllib.request.Request(url, data=data, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=self._timeout + wait) as resp:  # noqa: S310
+                with _OPENER.open(req, timeout=self._timeout + wait) as resp:
                     raw = resp.read()
                 break
             except urllib.error.HTTPError as err:
                 status, payload = err.code, err.read()
                 err.close()
-                if (status == 429 or status >= 500) and attempt < ATTEMPTS:
+                retriable = status == 429 or (status >= 500 and safe)
+                if retriable and attempt < ATTEMPTS:
                     self._sleep(0.5 * 2**attempt)
                     continue
-                raise HarnessError(EXIT_FAILURE, _http_message(status, payload)) from None
-            except (urllib.error.URLError, TimeoutError, OSError) as err:
-                if attempt < ATTEMPTS:
+                msg = _http_message(status, payload)
+                if status >= 500 and not safe:
+                    msg += _UNKNOWN
+                raise HarnessError(EXIT_FAILURE, msg) from None
+            except (urllib.error.URLError, http.client.HTTPException, ValueError, OSError) as err:
+                reason = getattr(err, "reason", err)
+                refused = isinstance(reason, ConnectionRefusedError)
+                if (safe or refused) and attempt < ATTEMPTS and not isinstance(err, ValueError):
                     self._sleep(0.5 * 2**attempt)
                     continue
-                reason = type(getattr(err, "reason", err)).__name__
-                raise HarnessError(EXIT_FAILURE, f"Apify API unreachable ({reason})") from None
+                msg = f"Apify API unreachable ({type(reason).__name__})"
+                raise HarnessError(EXIT_FAILURE, msg + ("" if safe or refused else _UNKNOWN)) from None
         try:
             return json.loads(raw) if raw else None
         except ValueError:
@@ -144,9 +169,9 @@ class ApifyApi:
         offset = 0
         while True:
             page = self.dataset_items(dataset_id, offset, page_size)
-            yield from page
-            if len(page) < page_size:
+            if not page:  # clean=true may shorten a page mid-dataset; only an empty page ends it
                 return
+            yield from page
             offset += page_size
 
 
@@ -154,7 +179,7 @@ def _http_message(status: int, payload: bytes) -> str:
     etype = None
     try:
         err = json.loads(payload).get("error")
-        if isinstance(err, dict) and isinstance(err.get("type"), str):
+        if isinstance(err, dict) and isinstance(err.get("type"), str) and _ERROR_TYPE.fullmatch(err["type"]):
             etype = err["type"]
     except (ValueError, AttributeError):
         pass

@@ -110,3 +110,78 @@ def test_api_base_from_env():
         api_base_from_env({"NIX_APIFY_API_BASE": "https://evil.example.invalid/v2"})
     assert ei.value.code == EXIT_USAGE
     assert "NIX_APIFY_API_BASE" in ei.value.msg and "evil" not in ei.value.msg
+
+
+# --- fix round 1 ---------------------------------------------------------------------------
+def test_token_stripped_and_never_in_exception(stub_api):
+    stub_api.register("GET", "/actor-runs/r1", fixture("run.json"))
+    ApifyApi("tok-SECRET\n", stub_api.base, sleep=lambda s: None).get_run("r1")
+    assert stub_api.requests[0].headers["authorization"] == "Bearer tok-SECRET"
+    for bad in ("tok-SECRET\x00x", "tok-SECRET\nmore", "  ", ""):
+        with pytest.raises(HarnessError) as ei:
+            ApifyApi(bad, stub_api.base)
+        assert ei.value.code == EXIT_USAGE and "tok-SECRET" not in ei.value.msg
+
+
+def test_post_503_not_retried(stub_api):
+    path = "/acts/example-owner~widget-finder/runs"
+    stub_api.register("POST", path, {"error": {"type": "boom", "message": "x"}}, status=503)
+    sleeps = []
+    with pytest.raises(HarnessError) as ei:
+        make(stub_api, sleeps).start_run("example-owner/widget-finder", {}, "1.2.3", 0.5)
+    assert ei.value.code == EXIT_FAILURE and "outcome unknown" in ei.value.msg
+    assert len(stub_api.requests) == 1 and sleeps == []
+
+
+def test_post_429_then_201_retried(stub_api):
+    path = "/acts/example-owner~widget-finder/runs"
+    stub_api.register("POST", path, {"error": {"type": "rate-limit-exceeded", "message": "x"}}, status=429)
+    stub_api.register("POST", path, fixture("run.json"), status=201)
+    run = make(stub_api).start_run("example-owner/widget-finder", {}, "1.2.3", 0.5)
+    assert run["id"] == "wdgRun000000001" and len(stub_api.requests) == 2
+
+
+def test_redirect_refused_and_not_followed(stub_api):
+    from stub_api import StubApi
+
+    other = StubApi().start()
+    try:
+        other.register("GET", "/actor-runs/r1", fixture("run.json"))
+        stub_api.register(
+            "GET", "/actor-runs/r1", {}, status=302, headers={"Location": other.base + "/actor-runs/r1"}
+        )
+        with pytest.raises(HarnessError) as ei:
+            make(stub_api).get_run("r1")
+        assert ei.value.code == EXIT_FAILURE and "302" in ei.value.msg
+        assert other.requests == []
+    finally:
+        other.stop()
+
+
+def test_iter_dataset_items_survives_short_middle_page(stub_api):
+    sizes = iter([2, 1, 2, 0])
+    n = [0]
+
+    def page(rec):
+        k = next(sizes)
+        out = [{"id": f"w{n[0] + i}"} for i in range(k)]
+        n[0] += k
+        return out
+
+    stub_api.register("GET", "/datasets/d1/items", page)
+    got = list(make(stub_api).iter_dataset_items("d1", page_size=2))
+    assert len(got) == 5
+    assert [c.query["offset"] for c in stub_api.calls("GET", "/datasets/d1/items")] == ["0", "2", "4", "6"]
+
+
+def test_api_base_rejects_bad_scheme_and_lookalikes():
+    for bad in (
+        "ftp://127.0.0.1/v2",
+        "file://localhost/v2",
+        "http://localhost:x/v2",
+        "http://localhost.evil.example/v2",
+        "http://127.0.0.1@evil.example/v2",
+    ):
+        with pytest.raises(HarnessError) as ei:
+            api_base_from_env({"NIX_APIFY_API_BASE": bad})
+        assert ei.value.code == EXIT_USAGE and "NIX_APIFY_API_BASE" in ei.value.msg
