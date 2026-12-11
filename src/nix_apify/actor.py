@@ -172,6 +172,9 @@ def gen_schemas(root: Path, check: bool) -> list[Path]:
 # ---- push-check / push ------------------------------------------------------------------------------
 
 VOCAB_ENV = "NIX_APIFY_ADULT_VOCAB"  # the flake wrapper exports scrape-harness lib.adultVocab here
+# The interpreter the Actor's tests run with (default `python` from PATH). The CLI's own Python wrapper puts
+# its bare interpreter first on PATH, so mkConsumer (actor = true) names the Actor's test Python here.
+TEST_PYTHON_ENV = "NIX_APIFY_TEST_PYTHON"
 _TOKEN = re.compile(r"apify_api_[A-Za-z0-9]{20,}")
 _ACTOR_VERSION = re.compile(r"\d+\.\d+")
 # Apify's dataset `fields` is JSON Schema draft-07: these 2019-09 / 2020-12 keywords are not understood.
@@ -334,10 +337,11 @@ def _check(root: Path, run: _RunFn) -> tuple[list[str], Manifest | None]:
         problems.append("no tests")
     else:
         try:
-            code = run(["python", "-m", "pytest", "-q"], cwd=root, check=False).returncode
+            python = os.environ.get(TEST_PYTHON_ENV) or "python"
+            code = run([python, "-m", "pytest", "-q"], cwd=root, check=False).returncode
         except OSError:
             problems.append(
-                "tests could not run (`python` not found on PATH; run from the Actor's dev shell)"
+                f"tests could not run (`{python}` not found; run from the Actor's dev shell or `nix run`)"
             )
         else:
             if code != 0:

@@ -1,0 +1,18 @@
+# This Actor repo's harness (schema harness.v1): the repo is its own nix-apify consumer, so its capped
+# cloud test runs go through `plan` / `run` and the ledger. Rename [consumer] to your Actor, then regenerate
+# the generated files: `nix run .#<cli> -- cli spec --format md > docs/cli.md` and `nix run .#<cli> -- claude-md`.
+[consumer]
+cli = "my-actor"                 # the CLI's name in this repo (nix run .#my-actor)
+env_prefix = "MY_ACTOR"
+data_env = "MY_ACTOR_DATA"       # raw rows, records, rejects: a folder OUTSIDE any git repo
+state_env = "MY_ACTOR_STATE"     # ledger and plans: local machine state, outside any git repo
+# token_env defaults to APIFY_TOKEN
+
+[budget]
+monthly_usd = 5.0                # hard: month-to-date + each run's cap_usd_per_run must fit
+# Your account's $ per compute unit (1 GB for 1 hour), from your Apify plan. Required before
+# `profile add --mode compute <you>/<actor>` (a capped test run of this Actor, which you own).
+# compute_unit_usd = 0.4
+
+[input]
+knobs = ["urls", "limit"]        # canonical knobs a profile's [input.aliases] maps

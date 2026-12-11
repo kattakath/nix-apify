@@ -1,0 +1,1 @@
+Profiles for capped cloud test runs of THIS Actor (you own it, so it is billed as compute): after the first `actor push`, set `harness.toml [budget] compute_unit_usd`, then `nix run .#my-actor -- profile add --mode compute <owner>/<name>`.

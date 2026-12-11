@@ -4,7 +4,8 @@
 #
 #   apps.<cli>     the nix-apify CLI renamed to harness [consumer].cli, run against the checkout's harness
 #   apps.refresh   `<cli> refresh`, with the token read by Keychain item NAME through `secret exec`
-#   checks         profiles-valid, cli-spec-drift, agents-md-drift (each proves it can go red)
+#   checks         profiles-valid, cli-spec-drift, agents-md-drift (each proves it can go red); with
+#                  `actor = true` also `actor`: gen-schemas --check + push-check (an Actor repo, templates.actor)
 {
   lib,
   cliFor, # pkgs -> (ps -> [ python package ]) -> the nix-apify package (bin/nix-apify)
@@ -22,6 +23,12 @@
   # `ps: [ ps.pyyaml ]`. They join the CLI's Python environment (no wrapper of the consumer's own).
   # Empty by default: the CLI is then the core's package as built and tested.
   filterPythonPackages ? (_ps: [ ]),
+  # An Actor repo (templates.actor): actor.toml beside harness.toml. Adds checks.actor; builds a Python with
+  # pytest that push-check runs the tests with (NIX_APIFY_TEST_PYTHON, set by the CLI app and the check),
+  # exposed as packages.test-python for the dev shell.
+  actor ? false,
+  # Python packages the Actor's offline tests import, beside pytest, e.g. `ps: [ ps.httpx ]` (actor only).
+  testPythonPackages ? (_ps: [ ]),
 }:
 assert lib.assertMsg (builtins.pathExists harness)
   "mkConsumer: no harness.toml at ${toString harness}; pass `harness = ./harness.toml;` from the consumer flake";
@@ -48,17 +55,24 @@ let
       || refuse "not a ${cli} checkout (its harness.toml [consumer].cli differs or is absent)"
     export PRJ_ROOT="$root"
   '';
+  # pytest + the Actor's test packages (actor = true)
+  testPython = pkgs.python3.withPackages (ps: [ ps.pytest ] ++ testPythonPackages ps);
   runtimeInputs = [
     pkgs.git
     pkgs.python3
   ];
+  # push-check runs the Actor's tests with this interpreter (the CLI's wrapper shadows `python` on PATH)
+  testPythonEnv = lib.optionalString actor "export NIX_APIFY_TEST_PYTHON=${testPython}/bin/python\n";
 
   cliApp = pkgs.writeShellApplication {
     name = cli;
     inherit runtimeInputs;
-    text = rootResolver + ''
-      exec ${exe} --harness "$root/harness.toml" "$@"
-    '';
+    text =
+      rootResolver
+      + testPythonEnv
+      + ''
+        exec ${exe} --harness "$root/harness.toml" "$@"
+      '';
   };
 
   # `nix run .#refresh -- <slug> [--in k=v ...]`: the paid refresh with the token read from the Keychain
@@ -92,9 +106,10 @@ let
 
   # Every check runs the built CLI against the consumer tree in the store, offline, with no token and
   # no data/state root, then proves it can fail on a mutated copy (scrape-harness's pattern).
-  check =
-    name: text:
-    pkgs.runCommandLocal name { } ''
+  check = name: text: checkWith name [ ] text;
+  checkWith =
+    name: inputs: text:
+    pkgs.runCommandLocal name { nativeBuildInputs = inputs; } ''
       export HOME="$TMPDIR"; cd "$TMPDIR"
       h=${root}/harness.toml
       fail() { echo "${name}: $*" >&2; exit 1; }
@@ -107,7 +122,8 @@ in
   packages = {
     ${cli} = cliApp;
     refresh = refreshApp;
-  };
+  }
+  // lib.optionalAttrs actor { test-python = testPython; };
 
   apps = {
     ${cli} = {
@@ -158,6 +174,26 @@ in
       echo drift >> c/CLAUDE.md
       rc=0; ${exe} --harness c/harness.toml claude-md --check >/dev/null 2>&1 || rc=$?
       [ "$rc" = 1 ] || fail "a drifted CLAUDE.md gave exit $rc, not 1"
+    '';
+  }
+  // lib.optionalAttrs actor {
+    # GOES RED WHEN: in a git work tree of the consumer's tracked files, `actor gen-schemas --check` finds
+    # .actor/dataset_schema.json drifted from the record contract, or `actor push-check` refuses (schema
+    # drift, actor.json / input schema, adult vocabulary or a token-shaped string, a draft-07 violation,
+    # pytest red, an untracked file); or a copy with a drifted schema, or an untracked file, passes.
+    actor = checkWith "actor" [ pkgs.git ] ''
+      ${testPythonEnv}
+      copy
+      git -C c init -q && git -C c add -A
+      ${exe} actor gen-schemas --check --root c || fail "regenerate it: \`${cli} actor gen-schemas\`"
+      ${exe} actor push-check --root c || fail "fix the push-check problems above"
+      echo stray > c/stray.txt
+      rc=0; ${exe} actor push-check --root c >/dev/null 2>&1 || rc=$?
+      [ "$rc" = 2 ] || fail "an untracked file gave push-check exit $rc, not 2"
+      rm c/stray.txt
+      echo >> c/.actor/dataset_schema.json
+      rc=0; ${exe} actor gen-schemas --check --root c >/dev/null 2>&1 || rc=$?
+      [ "$rc" = 1 ] || fail "a drifted dataset_schema.json gave gen-schemas --check exit $rc, not 1"
     '';
   };
 }

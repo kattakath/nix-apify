@@ -1,0 +1,7 @@
+{
+  "item": {
+    "eventTitle": "Item",
+    "eventDescription": "One record pushed to the dataset. Unused while actor.toml [pricing] enabled = false; price it above 0 before a Store listing.",
+    "eventPriceUsd": 0
+  }
+}

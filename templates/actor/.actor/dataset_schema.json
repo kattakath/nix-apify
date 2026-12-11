@@ -1,0 +1,53 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "title": "item.v1",
+    "description": "One heading of a page, as the template's my_actor/main.py pushes it. Replace it with your Actor's record contract; .actor/dataset_schema.json is generated from this file.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "level",
+      "text"
+    ],
+    "properties": {
+      "level": {
+        "type": "string",
+        "enum": [
+          "h1",
+          "h2",
+          "h3",
+          "h4",
+          "h5",
+          "h6"
+        ]
+      },
+      "text": {
+        "type": "string"
+      }
+    }
+  },
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": [
+          "level",
+          "text"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "level": {
+            "label": "level",
+            "format": "text"
+          },
+          "text": {
+            "label": "text",
+            "format": "text"
+          }
+        }
+      }
+    }
+  }
+}

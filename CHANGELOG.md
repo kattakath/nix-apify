@@ -7,11 +7,21 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Added
 
+- `templates.actor` (`nix flake init -t github:kattakath/nix-apify#actor`): Apify's `python-start` at a
+  pinned commit (`templates/actor/UPSTREAM`, held byte-equal by `checks.actor-template-upstream-drift`) plus
+  the nix-apify overlay (manifest, record contract, generated dataset schema, offline tests, pay-per-event
+  off by default, Store README skeleton, its own harness). `lib.mkConsumer` gains `actor` (adds
+  `checks.actor` and `packages.test-python`) and `testPythonPackages`.
 - `profiles export [--out PATH] [--allow-dirty]`: every profile and its lock as one `profiles.v1` JSON
   document (`schemas/profiles.v1.json`) for an external consumer's interpreter. It carries the consumer's git
   HEAD, the one record contract, and per profile the actor, build, record, cost (cap from the profile;
   price tier, start fee and event prices from the lock), input defaults and aliases, the map lines
   verbatim, and `drop`. Validated against the schema before it is written; deterministic; atomic.
+
+### Fixed
+
+- `actor push-check` ran the tests with `python` from `PATH`, which the CLI's own wrapper shadows with an
+  interpreter that has no pytest; it now uses `$NIX_APIFY_TEST_PYTHON` when set (mkConsumer sets it).
 
 ### Notes
 

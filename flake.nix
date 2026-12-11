@@ -9,6 +9,8 @@
 #                           checks (example-*, template-*: lib.mkConsumer, the same a consumer runs)
 #   lib.mkConsumer        → a consumer flake's apps/packages/checks (nix/consumer.nix)
 #   templates.default     → `nix flake init -t github:kattakath/nix-apify` (templates/consumer)
+#   templates.actor       → `nix flake init -t github:kattakath/nix-apify#actor` (templates/actor: Apify's
+#                           python-start at the pinned apify-actor-templates input + the nix-apify overlay)
 #   nix run .#write-files → regenerate LICENSE, .editorconfig, .envrc, .devcontainer, dependabot.yml
 #
 # On the fleet's shared repo shape (github:ismailkattakath/repo-kit, a flake-parts module): the kit owns the
@@ -27,6 +29,14 @@
     scrape-harness = {
       url = "github:ismailkattakath/scrape-harness/c34d641dcbae143090c3773c45123d80285cc812";
       inputs.repo-kit.follows = "repo-kit";
+    };
+    # Apify's official Python template, vendored into templates/actor/ (the files UPSTREAM lists) and held
+    # byte-equal to this pin by checks.actor-template-upstream-drift. Pinned 2026-12-11: the default
+    # branch's HEAD a54e608 (commit date 2026-12-11). Third-party pin: a bump is a reviewed PR that
+    # re-vendors the files and passes the drift check, never an automatic update.
+    apify-actor-templates = {
+      url = "github:apify/actor-templates/a54e6087056a6b4cb058484d172b3d3fe60c58a4";
+      flake = false;
     };
   };
 
@@ -138,6 +148,13 @@
             description = "a nix-apify consumer: rename [consumer] in harness.toml, then `nix run .#<cli> -- profile add <owner/name>`";
           };
           default = consumer;
+          # `nix flake init -t github:kattakath/nix-apify#actor`: Apify's python-start at the pinned commit
+          # (templates/actor/UPSTREAM) plus the nix-apify overlay: actor.toml, a record contract the dataset
+          # schema is generated from, offline tests, the push gate, and its own consumer harness.
+          actor = {
+            path = ./templates/actor;
+            description = "an Apify Actor (Python): edit records/, my_actor/, .actor/actor.json, then `nix flake check`";
+          };
         };
       };
 
@@ -156,9 +173,45 @@
             inherit pkgs;
             harness = ./templates/consumer/harness.toml;
           };
-          templateText = builtins.readFile ./templates/consumer/flake.nix;
-          found =
-            re: lib.unique (map lib.last (builtins.filter builtins.isList (builtins.split re templateText)));
+          actorTemplate = mkConsumer {
+            inherit pkgs;
+            harness = ./templates/actor/harness.toml;
+            actor = true;
+          };
+
+          # GOES RED WHEN: a template flake names a nix-apify lib function, a mkConsumer argument or a
+          # mkConsumer output that does not exist (read from its text at eval time, as scrape-harness's
+          # template-wiring). Its outputs themselves are evaluated by the <prefix>-* checks.
+          wiring =
+            name: templateText: built:
+            let
+              found =
+                re: lib.unique (map lib.last (builtins.filter builtins.isList (builtins.split re templateText)));
+              words = s: builtins.filter (w: w != "") (lib.splitString " " s);
+              call = lib.head (
+                lib.splitString "\n        };" (lib.last (lib.splitString "lib.mkConsumer {" templateText))
+              );
+              callFound =
+                re: lib.unique (map lib.last (builtins.filter builtins.isList (builtins.split re call)));
+              args = lib.unique (
+                lib.concatMap words (callFound "inherit ([^;(]+);") ++ callFound "\n *(# )?([A-Za-z]+) = "
+              );
+              libFns = found "nix-apify\\.lib\\.([A-Za-z]+)";
+              outputs = found "\\(tools pkgs\\)\\.([A-Za-z]+)";
+              missing =
+                map (n: "lib.${n}") (builtins.filter (n: !(self.lib ? ${n})) libFns)
+                ++ map (n: "mkConsumer argument ${n}") (
+                  builtins.filter (n: !(lib.functionArgs mkConsumer ? ${n})) args
+                )
+                ++ map (n: "mkConsumer output ${n}") (builtins.filter (n: !(built ? ${n})) outputs);
+            in
+            assert libFns != [ ] && args != [ ] && outputs != [ ];
+            pkgs.runCommandLocal name { } ''
+              ${lib.concatMapStrings (
+                m: "echo ${lib.escapeShellArg "${name}: the template uses ${m}, which nix-apify lacks"} >&2\n"
+              ) missing}
+              ${if missing == [ ] then "touch $out" else "exit 1"}
+            '';
         in
         {
           repoKit = {
@@ -298,43 +351,49 @@
               touch "$out"
             '';
 
-            # GOES RED WHEN: the template flake names a nix-apify lib function, a mkConsumer argument or a
-            # mkConsumer output that does not exist (read from its text at eval time, as scrape-harness's
-            # template-wiring). Its outputs themselves are evaluated by the template-* checks below.
             template-wiring =
+              wiring "template-wiring" (builtins.readFile ./templates/consumer/flake.nix)
+                template;
+            actor-template-wiring =
+              wiring "actor-template-wiring" (builtins.readFile ./templates/actor/flake.nix)
+                actorTemplate;
+
+            # GOES RED WHEN: a file templates/actor/UPSTREAM lists as vendored differs from the pinned
+            # apify-actor-templates input's templates/python-start (or is missing), a `+` file does not
+            # begin with upstream's bytes, an upstream file is not accounted for, or a copy of the
+            # template with one vendored file edited passes (Review Focus 4).
+            actor-template-upstream-drift =
               let
-                words = s: builtins.filter (w: w != "") (lib.splitString " " s);
-                call = lib.head (
-                  lib.splitString "\n        };" (lib.last (lib.splitString "lib.mkConsumer {" templateText))
-                );
-                callFound =
-                  re: lib.unique (map lib.last (builtins.filter builtins.isList (builtins.split re call)));
-                args = lib.unique (
-                  lib.concatMap words (callFound "inherit ([^;(]+);") ++ callFound "\n *(# )?([A-Za-z]+) = "
-                );
-                libFns = found "nix-apify\\.lib\\.([A-Za-z]+)";
-                outputs = found "\\(tools pkgs\\)\\.([A-Za-z]+)";
-                missing =
-                  map (n: "lib.${n}") (builtins.filter (n: !(self.lib ? ${n})) libFns)
-                  ++ map (n: "mkConsumer argument ${n}") (
-                    builtins.filter (n: !(lib.functionArgs mkConsumer ? ${n})) args
-                  )
-                  ++ map (n: "mkConsumer output ${n}") (builtins.filter (n: !(template ? ${n})) outputs);
+                upstream = "${inputs.apify-actor-templates}/templates/python-start";
+                checker = ./nix/upstream-check.py;
               in
-              assert libFns != [ ] && args != [ ] && outputs != [ ];
-              pkgs.runCommandLocal "template-wiring" { } ''
-                ${lib.concatMapStrings (
-                  m:
-                  "echo ${lib.escapeShellArg "template-wiring: the template uses ${m}, which nix-apify lacks"} >&2\n"
-                ) missing}
-                ${if missing == [ ] then "touch $out" else "exit 1"}
+              pkgs.runCommandLocal "actor-template-upstream-drift" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+                python3 -I ${checker} ${upstream} ${./templates/actor}
+                for f in NOTICE CLAUDE.md; do
+                  grep -q ${inputs.apify-actor-templates.rev} ${./templates/actor}/$f \
+                    || { echo "actor-template-upstream-drift: templates/actor/$f does not name the pinned rev" >&2; exit 1; }
+                done
+                cp -r ${./templates/actor} t; chmod -R u+w t
+                vendored="$(grep -v -e '^#' -e '^[+-]' -e '^$' t/UPSTREAM | head -n 1)"
+                echo '# edited by hand' >> "t/$vendored"
+                if python3 -I ${checker} ${upstream} t 2>/dev/null; then
+                  echo "actor-template-upstream-drift: a hand-edited $vendored passed" >&2; exit 1
+                fi
+                touch "$out"
               '';
+
+            # GOES RED WHEN: the files `nix flake init -t .#actor` writes (templates/actor, the template's
+            # path) fail mkConsumer's actor check in a fresh git work tree: `actor gen-schemas --check` or
+            # `actor push-check` (pytest runs for real in the sandbox), or either fails to go red on a copy.
+            actor-template-check = actorTemplate.checks.actor;
           }
           // prefixed "example" example.checks
           // prefixed "template" template.checks
+          // prefixed "actor-template" (removeAttrs actorTemplate.checks [ "actor" ])
           # the wrapper apps themselves: building them runs shellcheck (writeShellApplication)
           // prefixed "example-app" example.packages
-          // prefixed "template-app" template.packages;
+          // prefixed "template-app" template.packages
+          // prefixed "actor-template-app" actorTemplate.packages;
         };
     };
 }

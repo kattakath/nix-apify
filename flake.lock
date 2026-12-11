@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "apify-actor-templates": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797004888,
+        "narHash": "sha256-ot3LkGcYFx66k6I5JDHObcFG997X0D7mgcN4EurnFe0=",
+        "owner": "apify",
+        "repo": "actor-templates",
+        "rev": "a54e6087056a6b4cb058484d172b3d3fe60c58a4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "apify",
+        "repo": "actor-templates",
+        "rev": "a54e6087056a6b4cb058484d172b3d3fe60c58a4",
+        "type": "github"
+      }
+    },
     "files": {
       "flake": false,
       "locked": {
@@ -93,6 +110,7 @@
     },
     "root": {
       "inputs": {
+        "apify-actor-templates": "apify-actor-templates",
         "flake-parts": [
           "repo-kit",
           "flake-parts"

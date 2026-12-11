@@ -91,7 +91,27 @@ Or wire an existing flake to the library function:
 
 `mkConsumer` returns `apps.<cli>` (the CLI renamed, run against the checkout's `harness.toml`),
 `apps.refresh` (reads the token by Keychain item name through `secret exec`), and the checks
-`profiles-valid`, `cli-spec-drift` and `agents-md-drift`.
+`profiles-valid`, `cli-spec-drift` and `agents-md-drift`. With `actor = true` (an Actor repo) it adds
+`checks.actor` (`actor gen-schemas --check` and `actor push-check`, pytest included) and
+`packages.test-python` (pytest plus `testPythonPackages`), the interpreter push-check runs the tests with.
+
+### Producing an Actor
+
+Start an Apify Actor (Python) from the actor template, in an empty directory:
+
+```sh
+nix flake init -t github:kattakath/nix-apify#actor
+git init && git add -A
+nix flake check          # gen-schemas --check, push-check (pytest), profiles, docs/cli.md, AGENTS.md
+```
+
+The template is Apify's `python-start` at a pinned commit (the files `templates/actor/UPSTREAM` lists,
+copied unmodified; `checks.actor-template-upstream-drift` holds them byte-equal to the pin, and a bump
+is a reviewed PR) plus the nix-apify overlay: `actor.toml`, a record contract in `records/` that
+`.actor/dataset_schema.json` is generated from, SDK-free logic and offline tests, pay-per-event wired
+but off (`my_actor/charge.py`, `.actor/pay_per_event.json`), a Store-page README skeleton, and its own
+`harness.toml` for capped cloud test runs. The upstream files' licence is noted in
+`templates/actor/NOTICE` (the upstream repository declares ISC and ships no LICENSE file).
 The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourself and run `apps.<cli>`.
 
 ## Usage
@@ -139,4 +159,4 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 |---|---|
 | `nix develop` | Python 3.13 with jsonschema and pytest, ruff, gitleaks |
 | `nix fmt` | format (nixfmt, ruff format) |
-| `nix flake check` | the package build (runs pytest), ruff, gitleaks, the name gate, the generated-doc drift checks, and the example's and template's consumer checks |
+| `nix flake check` | the package build (runs pytest), ruff, gitleaks, the name gate, the generated-doc drift checks, and the example's and both templates' consumer checks, plus the actor template's upstream drift, wiring and push-check |

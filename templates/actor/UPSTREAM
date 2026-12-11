@@ -1,0 +1,26 @@
+# Files from Apify's python-start template, apify/actor-templates templates/python-start at the commit pinned
+# by nix-apify's flake input `apify-actor-templates` (see NOTICE). nix-apify's actor-template-upstream-drift
+# check reads this list: every upstream file is accounted for, one per line.
+#   <path>   vendored verbatim: never edit it here (the check compares bytes)
+#   +<path>  ours, beginning with upstream's bytes; the overlay appends after them
+#   -<path>  not vendored: ours replaces it
+.actor/actor.json
+.actor/input_schema.json
+.actor/output_schema.json
+.dockerignore
+Dockerfile
+my_actor/__init__.py
+my_actor/__main__.py
+my_actor/main.py
+my_actor/py.typed
+requirements.txt
+# upstream's ignores, then nix-apify's data refusals
++.gitignore
+# generated from records/item.v1.json by `my-actor actor gen-schemas` (one source)
+-.actor/dataset_schema.json
+# AGENTS.md is generated from CLAUDE.md by `my-actor claude-md`; CLAUDE.md and NOTICE link upstream's
+# AGENTS.md at the pinned commit (upstream's tells agents to run a raw `apify push`, which skips the gate)
+-AGENTS.md
+-CLAUDE.md
+# the Actor's Store page: the sections `actor publish-check` requires
+-README.md

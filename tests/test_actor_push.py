@@ -282,6 +282,22 @@ def test_tests_run_via_injected_runner(root):
     assert argv[-3:] == ["-m", "pytest", "-q"] and Path(cwd) == root
 
 
+def test_tests_run_with_plain_python_by_default(root, monkeypatch):
+    monkeypatch.delenv("NIX_APIFY_TEST_PYTHON", raising=False)
+    rec = Recorder()
+    check(root, run=rec)
+    assert rec.calls[0][0] == ["python", "-m", "pytest", "-q"]
+
+
+def test_tests_run_with_the_interpreter_the_env_names(root, monkeypatch):
+    # the CLI's Python wrapper puts its own bare interpreter first on PATH, so `python` there never has the
+    # Actor's pytest; mkConsumer (actor = true) names the Actor's test Python here instead
+    monkeypatch.setenv("NIX_APIFY_TEST_PYTHON", "/nix/store/x-test-python/bin/python")
+    rec = Recorder()
+    check(root, run=rec)
+    assert rec.calls[0][0] == ["/nix/store/x-test-python/bin/python", "-m", "pytest", "-q"]
+
+
 def test_tests_red_is_a_problem(root):
     assert any("tests failed" in p for p in check(root, run=Recorder(code=1)))
 

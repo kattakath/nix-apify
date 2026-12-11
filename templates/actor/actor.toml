@@ -1,0 +1,19 @@
+# This Actor's manifest (schema actor-manifest.v1), read by `my-actor actor gen-schemas | push-check |
+# push | publish-check`. The Actor's name and version live in .actor/actor.json (one source).
+
+[contract]
+name = "item.v1"                 # records/item.v1.json: .actor/dataset_schema.json is generated from it
+
+[pricing]
+# Pay-per-event, wired and OFF: while false, my_actor/charge.py charges nothing and
+# .actor/pay_per_event.json is unused. A Store listing (`actor publish-check`) needs true and every
+# event priced above 0.
+enabled = false
+
+[publish]
+intent = "private"               # private | client | store (store: `actor publish-check` must pass)
+# generic = true                 # attestation for a Store listing: no single named target site
+# target_sites = []              # sites this Actor is built for; a Store listing needs none
+
+[secrets]
+apify_token_item = "apify:token" # the Keychain item NAME `actor push` reads via `secret exec`; never the token
