@@ -1,0 +1,89 @@
+name: ci
+
+# The fleet ci.yml (nix-apify's, same pins): ONE required check, `gate` (the shared landing
+# system, kattakath/.github). `gate` always runs and asserts each job it needs ended EXACTLY as this
+# event expects: `success` where it should run, `skipped` where it should not. A skipped job reports
+# Success (GitHub docs), so a skippable job must never BE the required check.
+# Fleet landing is a direct push to main (ci-land); QUEUE_ENABLED stays unset, so the heavy jobs run
+# on every PR and every push to main.
+#
+# Offline by construction: `nix flake check` builds the package, and pytest runs inside that build,
+# in the Nix sandbox, offline (no network, no token, no paid run).
+# ONE job holds a secret: `cachix-push`, on pushes to main only (the maintainer's own commits,
+# never PR code), writes the build closure to Cachix.
+
+on:
+  push:
+    branches: [main]        # the maintainer's direct pushes; this is the only check they get
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+concurrency:
+  # Push runs are keyed on the sha: with a ref key a newer push would cancel the older
+  # one's pending run and report a false red.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+  # Supersede stale PR runs; never cancel a queue or main run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read            # a PR runs contributor code: no job a PR triggers sees a secret
+
+jobs:
+  # THE ONLY REQUIRED CHECK. Its job id is part of the ruleset; never rename it.
+  gate:
+    if: ${{ !cancelled() }}
+    needs: [gitleaks, flake-check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      # Fails when a commit in this event's range carries AI attribution (repo-kit's no-ai-trailer).
+      - uses: ismailkattakath/repo-kit/actions/no-ai-trailer@2c2632e1fd3dd75283568120cfbb94b60dc8eef9 # 2026-12-04
+      # `expect` holds a deliberate SECOND copy of the heavy jobs' `if:`. If they drift, gate goes red.
+      - if: ${{ !cancelled() }}
+        uses: kattakath/.github/actions/gate@39418bef7087bca062aa4c9faf80eaa9e7b646aa # v1.1.0
+        with:
+          needs: ${{ toJSON(needs) }}
+          expect: >-
+            {"gitleaks": ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true' }},
+             "flake-check": ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true' }}}
+
+  # Secrets over the WHOLE history: a value one commit adds and a later one removes still leaks.
+  gitleaks:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true'
+    # The ONE shared reusable (kattakath/.github gitleaks.yml).
+    uses: kattakath/.github/.github/workflows/gitleaks.yml@a902bd23874fac263d47e9dd2f70c96dd945ea61 # v1.2.0
+
+  flake-check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true'
+    # The fleet's ONE flake-check (kattakath/.github nix-flake-check.yml, nix-config ADR-016), on both
+    # Linux arches; all-systems-eval first evaluates every output on every declared system (darwin
+    # included), then each leg builds its own system's checks, the repo-kit drift checks included.
+    uses: kattakath/.github/.github/workflows/nix-flake-check.yml@39418bef7087bca062aa4c9faf80eaa9e7b646aa # v1.1.0
+    with:
+      all-systems-eval: true
+      timeout-minutes: 60
+
+  # Warms the kattakath Cachix with the dev shell's closure, so later runs substitute it.
+  # Push to main ONLY: the token is a cache WRITE key. Not in gate.needs on purpose: it observes
+  # main, it never blocks a landing, and ci-watch still reports it when it fails.
+  cachix-push:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: kattakath
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: realise the dev shell's closure (cachix-action pushes it in its post step)
+        run: nix develop --command true
