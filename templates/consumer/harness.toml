@@ -1,0 +1,14 @@
+# This consumer's harness (schema harness.v1). Rename [consumer] to your project, then regenerate the
+# generated files: `nix run .#<cli> -- cli spec --format md > docs/cli.md` and `nix run .#<cli> -- claude-md`.
+[consumer]
+cli = "my-actors"                # the CLI's name in this repo (nix run .#my-actors)
+env_prefix = "MY_ACTORS"
+data_env = "MY_ACTORS_DATA"      # raw rows, records, rejects: a folder OUTSIDE any git repo
+state_env = "MY_ACTORS_STATE"    # ledger and plans: local machine state, outside any git repo
+# token_env defaults to APIFY_TOKEN
+
+[budget]
+monthly_usd = 5.0                # hard: month-to-date charged + projected max must fit
+
+[input]
+knobs = ["query", "limit", "urls"]  # canonical knobs each profile's [input.aliases] maps

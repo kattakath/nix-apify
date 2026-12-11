@@ -151,7 +151,8 @@ def validate_profile(root: Path, slug: str, knobs: list[str]) -> Profile:
     validate_against_lock(profile, lock)
     if lock.pricing_model != "PAY_PER_EVENT":
         raise HarnessError(EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is not PAY_PER_EVENT")
-    undeclared = sorted(set(profile.aliases) - set(knobs))
+    # `limit` is schema-required and read by plan whether or not it is a declared knob
+    undeclared = sorted(set(profile.aliases) - set(knobs) - {"limit"})
     if undeclared:
         raise HarnessError(EXIT_USAGE, f"{slug}: input alias(es) {undeclared} are not knobs in harness.toml")
     contract = load_contract(root, profile.record)

@@ -1,0 +1,20 @@
+# NO DATA IN THIS REPO. Raw rows, records and rejects live under $<data_env>; the ledger and plans
+# under $<state_env> (harness.toml), both outside any git tree.
+*.jsonl
+*.ndjson
+*.csv
+*.parquet
+*.sqlite
+*.db
+/data/
+/raw/
+
+# Secrets and per-operator env
+.env
+.env.*
+.envrc.local
+
+# Nix / tool state
+/result
+/result-*
+/.direnv/

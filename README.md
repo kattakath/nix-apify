@@ -1,25 +1,112 @@
 # nix-apify
 
-Run pay-per-event [Apify](https://apify.com) Actors from TOML profiles, under hard dollar caps.
-A stdlib-first Python CLI, packaged as a Nix flake.
+[![ci: build status on main](https://github.com/kattakath/nix-apify/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/kattakath/nix-apify/actions/workflows/ci.yml)
+[![license: from the repository's LICENSE file](https://img.shields.io/github/license/kattakath/nix-apify)](LICENSE)
+[![built with Nix](https://img.shields.io/badge/built%20with-Nix-5277C3?logo=nixos&logoColor=white)](https://nixos.org)
 
-- Every paid run pins an Actor build and sends `maxTotalChargeUsd`.
-- A per-run cap and a monthly cap are checked **before** any spend; over cap → refusal (exit 3).
-- No data lives in this repo: raw rows, records and the spend ledger live under env-named roots.
+Run pay-per-event [Apify](https://apify.com) Actors from TOML profiles, under hard dollar caps, and
+normalize what they return to a record contract **you** own.
+
+A stdlib-first Python CLI, packaged as a Nix flake. A consumer repository holds only config
+(`harness.toml`, one TOML profile per Actor, its record contracts); the flake gives it a CLI under its
+own name, plus checks that keep the profiles and the generated docs honest.
+
+## Background
+
+Store Actors on Apify are cheap and capable, but each one returns its own shape: a different id field,
+seconds here and minutes there, ISO dates or "3 days ago". Paid runs can also overspend quietly when
+nobody pins a build or a cap. nix-apify keeps both problems out of the consumer's code:
+
+- **Hard caps.** Every paid run pins the Actor build and sends `maxTotalChargeUsd`. The projected
+  worst case must fit the per-run cap **and** the month-to-date total must stay under
+  `harness.toml [budget] monthly_usd`, or the run is refused (exit 3) before any spend.
+- **Pay-per-event only.** Any other pricing model is refused (exit 4); a lock records the pinned
+  build, schemas and prices, and `profile check` reports drift (exit 5).
+- **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
+  fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
+  `list`, `lower`, `first`, `coalesce(a,b)`, `const(x)`). The example consumer proves it: three
+  synthetic Actors with different shapes normalize to one contract
+  ([examples/example_consumer](examples/example_consumer), `tests/test_agnostic.py`).
+- **No data in any repository.** Raw rows, records and rejects live under `$<data_env>`; the spend
+  ledger and plans under `$<state_env>`. The CLI prints counts, dollars and paths, never rows.
+
+The design, with the alternatives that lost, is
+[docs/superpowers/specs/2026-12-11-nix-apify-design.md](docs/superpowers/specs/2026-12-11-nix-apify-design.md).
 
 ## Install
 
+Start a consumer from the template, in an empty directory:
+
 ```sh
-nix run github:kattakath/nix-apify -- --version
+nix flake init -t github:kattakath/nix-apify
+git init && git add -A
+nix flake check          # profiles valid, docs/cli.md and AGENTS.md current
 ```
+
+Then rename `[consumer]` in `harness.toml` (the CLI's name and env vars) and regenerate the two
+generated files with `nix run .#<cli> -- cli spec --format md > docs/cli.md` and
+`nix run .#<cli> -- claude-md`.
+
+Or wire an existing flake to the library function:
+
+```nix
+{
+  inputs.nix-apify.url = "github:kattakath/nix-apify";
+  inputs.nixpkgs.follows = "nix-apify/nixpkgs";
+  outputs = { nixpkgs, nix-apify, ... }:
+    let
+      tools = pkgs: nix-apify.lib.mkConsumer {
+        inherit pkgs;
+        harness = ./harness.toml;
+        secretItems = { APIFY_TOKEN = "apify:token"; }; # a Keychain item NAME, never a value
+      };
+    in {
+      # (tools pkgs).apps / .packages / .checks per system
+    };
+}
+```
+
+`mkConsumer` returns `apps.<cli>` (the CLI renamed, run against the checkout's `harness.toml`),
+`apps.refresh` (reads the token by Keychain item name through `secret exec`), and the checks
+`profiles-valid`, `cli-spec-drift` and `agents-md-drift`.
 
 ## Usage
 
-Status: skeleton. The harness loader works; the commands below arrive in later tasks.
+| Command | Network | What it does |
+|---|---|---|
+| `nix-apify profile add <owner/name>` | read-only | write a draft profile and its lock from a live Actor |
+| `nix-apify profile check [slug…]` | read-only | compare locks with the live Actors (exit 5 on drift) |
+| `nix-apify profile validate [slug…]` | offline | profile + lock + record contract + map, every slug reported |
+| `nix-apify plan <slug> --in k=v` | offline | resolve input, project the worst-case cost, write a plan |
+| `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run and monthly caps |
+| `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl` |
+| `nix-apify normalize <run-id>` | offline | map, filter and validate the raw rows into records + rejects |
+| `nix-apify refresh <slug>` | **paid** | plan, run, fetch and normalize in one step |
+| `nix-apify ledger [reconcile\|resolve]` | offline / read-only | month totals, open runs; close or resolve them |
+| `nix-apify spend [--month YYYY-MM]` | offline | dollars per profile for a month |
+| `nix-apify cli spec [--format md]` | offline | this command tree; `md` renders `docs/cli.md` |
+| `nix-apify claude-md [--check]` | offline | write a consumer's `AGENTS.md` from its `CLAUDE.md` + profiles |
+
+In a consumer, the CLI carries the consumer's name (`harness.toml [consumer].cli`). Every command,
+argument and default: [docs/cli.md](docs/cli.md) (generated).
+
+Exit codes (a fixed table; these rows are checked against the generated reference):
+
+| Code | Meaning |
+|---|---|
+| 0 | ok |
+| 1 | failure (also: a generated file differs, `--check`) |
+| 2 | usage or config error (bad flag, harness, profile, lock, contract; env var unset) |
+| 3 | cost refusal: over the per-run or the monthly cap, or no limit to project from |
+| 4 | unsupported pricing model (not pay-per-event) |
+| 5 | drift: the live Actor (or the profile) differs from its lock |
+| 6 | the upstream run did not end SUCCEEDED |
+| 7 | the record filter failed closed (nothing published) |
+
+## Development
 
 | Command | What it does |
 |---|---|
-| `nix-apify --version` | print the version |
-
-Exit codes: 0 ok · 1 failure · 2 usage/config · 3 cost refusal · 4 unsupported pricing ·
-5 drift · 6 upstream run not `SUCCEEDED` · 7 filter failed closed.
+| `nix develop` | Python 3.13 with jsonschema and pytest, ruff, gitleaks |
+| `nix fmt` | format (nixfmt, ruff format) |
+| `nix flake check` | the package build (runs pytest), ruff, gitleaks, the name gate, the generated-doc drift checks, and the example's and template's consumer checks |

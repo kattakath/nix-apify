@@ -78,6 +78,14 @@ def test_profile_validate_undeclared_knob(consumer, capsys):
     assert "sort" in capsys.readouterr().out
 
 
+def test_profile_validate_limit_alias_needs_no_knob(consumer, capsys):
+    """The schema requires a `limit` alias and plan reads it whether or not `limit` is a declared knob,
+    so validate is never stricter than plan."""
+    h = consumer / "harness.toml"
+    h.write_text(h.read_text().replace('knobs = ["query", "limit", "urls"]', 'knobs = ["query", "urls"]'))
+    assert run("--harness", str(h), "profile", "validate") == EXIT_OK, capsys.readouterr().out
+
+
 def test_profile_validate_build_drift_is_exit_5(consumer, capsys):
     p = consumer / "actors" / "beta.lock.json"
     lock = json.loads(p.read_text())

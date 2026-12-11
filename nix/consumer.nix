@@ -1,0 +1,159 @@
+# `lib.mkConsumer`: a nix-apify CONSUMER's apps and checks, as a function of its harness.toml.
+# Modelled on scrape-harness's nix/consumer.nix (`lib.consumerTools`): the core builds its own example
+# consumer's and its template's checks with this same function, so there is one copy.
+#
+#   apps.<cli>     the nix-apify CLI renamed to harness [consumer].cli, run against the checkout's harness
+#   apps.refresh   `<cli> refresh`, with the token read by Keychain item NAME through `secret exec`
+#   checks         profiles-valid, cli-spec-drift, agents-md-drift (each proves it can go red)
+{
+  lib,
+  cliFor, # pkgs -> the nix-apify package (bin/nix-apify)
+}:
+{
+  pkgs,
+  # The consumer's harness.toml; the consumer ROOT is its directory (actors/, records/, docs/cli.md,
+  # CLAUDE.md, AGENTS.md are read beside it). The default names a file in the CALLER's tree only when the
+  # caller is that tree, so a consumer flake passes `harness = ./harness.toml;`.
+  harness ? ./harness.toml,
+  # The Keychain item NAME (never a value) each secret env var is read from by `apps.refresh`, e.g.
+  # { APIFY_TOKEN = "apify:token"; }. `<NAME>_ITEM` in the environment overrides one (as scrape-harness).
+  secretItems ? { },
+}:
+assert lib.assertMsg (builtins.pathExists harness)
+  "mkConsumer: no harness.toml at ${toString harness}; pass `harness = ./harness.toml;` from the consumer flake";
+let
+  root = dirOf harness;
+  inherit ((lib.importTOML harness)) consumer;
+  inherit (consumer) cli;
+  tokenEnv = consumer.token_env or "APIFY_TOKEN";
+  exe = lib.getExe (cliFor pkgs);
+  # the token always; any other name secretItems lists too
+  secretNames = lib.unique ([ tokenEnv ] ++ lib.attrNames secretItems);
+
+  # The checkout ROOT at run time (never the store): the git toplevel of the cwd, which must hold THIS
+  # consumer's harness.toml ([consumer].cli matches). Exported as PRJ_ROOT, as the dev shell sets it.
+  # Unlike scrape-harness's envLoader, no .env* file is loaded: nix-apify reads only the ambient env
+  # (the direnv shell's), so there is no second loader to trust-gate. Every refusal is exit 2.
+  rootResolver = ''
+    refuse() { echo "${cli} (nix run): $*" >&2; exit 2; }
+    root="$(git rev-parse --show-toplevel 2>/dev/null)" \
+      || refuse "not inside a git checkout; run it from the ${cli} checkout"
+    got="$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("consumer", {}).get("cli", ""))' \
+      "$root/harness.toml" 2>/dev/null || true)"
+    [ "$got" = ${lib.escapeShellArg cli} ] \
+      || refuse "not a ${cli} checkout (its harness.toml [consumer].cli differs or is absent)"
+    export PRJ_ROOT="$root"
+  '';
+  runtimeInputs = [
+    pkgs.git
+    pkgs.python3
+  ];
+
+  cliApp = pkgs.writeShellApplication {
+    name = cli;
+    inherit runtimeInputs;
+    text = rootResolver + ''
+      exec ${exe} --harness "$root/harness.toml" "$@"
+    '';
+  };
+
+  # `nix run .#refresh -- <slug> [--in k=v ...]`: the paid refresh with the token read from the Keychain
+  # by item NAME. A name already set in the environment is used as is (a CI, a parent `secret exec`).
+  # `secret` comes from the host PATH (the operator's fleet tool), never from the store.
+  refreshApp = pkgs.writeShellApplication {
+    name = "${cli}-refresh";
+    inherit runtimeInputs;
+    text = rootResolver + ''
+      say() { echo "${cli} refresh (nix run .#refresh): $*" >&2; }
+      declare -A items=(${
+        lib.concatStrings (lib.mapAttrsToList (n: v: "[${n}]=${lib.escapeShellArg v} ") secretItems)
+      })
+      names=(${lib.escapeShellArgs secretNames})
+      pairs=()
+      for name in "''${names[@]}"; do
+        [ -n "''${!name:-}" ] && continue
+        over="''${name}_ITEM"
+        item="''${!over:-''${items[$name]:-}}"
+        [ -n "$item" ] || { say "$name is needed and has no Keychain item: set $over, or pass secretItems.$name to mkConsumer"; exit 2; }
+        pairs+=("$name=$item")
+      done
+      run=("${exe}")
+      if [ "''${#pairs[@]}" -gt 0 ]; then
+        command -v secret >/dev/null || { say "\`secret\` is not on PATH, so ''${pairs[*]%%=*} cannot be read"; exit 2; }
+        run=(secret exec "''${pairs[@]}" -- "${exe}")
+      fi
+      exec "''${run[@]}" --harness "$root/harness.toml" refresh "$@"
+    '';
+  };
+
+  # Every check runs the built CLI against the consumer tree in the store, offline, with no token and
+  # no data/state root, then proves it can fail on a mutated copy (scrape-harness's pattern).
+  check =
+    name: text:
+    pkgs.runCommandLocal name { } ''
+      export HOME="$TMPDIR"; cd "$TMPDIR"
+      h=${root}/harness.toml
+      fail() { echo "${name}: $*" >&2; exit 1; }
+      copy() { cp -r ${root} c; chmod -R u+w c; }
+      ${text}
+      touch "$out"
+    '';
+in
+{
+  packages = {
+    ${cli} = cliApp;
+    refresh = refreshApp;
+  };
+
+  apps = {
+    ${cli} = {
+      type = "app";
+      program = lib.getExe cliApp;
+      meta.description = "the ${cli} CLI (nix-apify), run against this checkout's harness.toml";
+    };
+    refresh = {
+      type = "app";
+      program = lib.getExe refreshApp;
+      meta.description = "`${cli} refresh` (PAID): ${tokenEnv} read by Keychain item name via `secret exec`";
+    };
+  };
+
+  checks = {
+    # GOES RED WHEN: a profile fails `profile validate` (schema, lock agreement, declared knobs, record
+    # contract present and covering the map), or a copy with a broken profile passes.
+    profiles-valid = check "profiles-valid" ''
+      ${exe} --harness "$h" profile validate || fail "fix the profile(s) above"
+      copy
+      for f in c/actors/*.toml; do
+        [ -e "$f" ] || break
+        { echo 'not_a_profile_key = 1'; cat "$f"; } > mutated; mv mutated "$f"
+        if ${exe} --harness c/harness.toml profile validate >/dev/null 2>&1; then
+          fail "a broken profile passed"
+        fi
+        break
+      done
+    '';
+
+    # GOES RED WHEN: docs/cli.md differs from the built CLI's `cli spec --format md` (renamed to the
+    # consumer's cli), or a drifted copy passes --check.
+    cli-spec-drift = check "cli-spec-drift" ''
+      [ -f ${root}/docs/cli.md ] || fail "no docs/cli.md: \`${cli} cli spec --format md > docs/cli.md\`"
+      ${exe} --harness "$h" cli spec --format md --check ${root}/docs/cli.md \
+        || fail "regenerate it: \`${cli} cli spec --format md > docs/cli.md\`"
+      { cat ${root}/docs/cli.md; echo drift; } > mutated
+      if ${exe} --harness "$h" cli spec --format md --check mutated >/dev/null 2>&1; then
+        fail "a drifted copy passed --check"
+      fi
+    '';
+
+    # GOES RED WHEN: AGENTS.md differs from `claude-md`'s render of CLAUDE.md + the profile list, or a
+    # copy whose CLAUDE.md changed does not drift (exit 1).
+    agents-md-drift = check "agents-md-drift" ''
+      ${exe} --harness "$h" claude-md --check || fail "regenerate it: \`${cli} claude-md\`"
+      copy
+      echo drift >> c/CLAUDE.md
+      rc=0; ${exe} --harness c/harness.toml claude-md --check >/dev/null 2>&1 || rc=$?
+      [ "$rc" = 1 ] || fail "a drifted CLAUDE.md gave exit $rc, not 1"
+    '';
+  };
+}

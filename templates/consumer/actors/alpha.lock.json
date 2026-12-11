@@ -1,0 +1,23 @@
+{
+  "actor_id": "ExAlphaActor0001",
+  "actor": "example/alpha",
+  "build_number": "1.0.4",
+  "build_id": "bLdAlpha00000001",
+  "pricing_model": "PAY_PER_EVENT",
+  "events": { "widget-result": 0.001 },
+  "price_tier": "FLAT",
+  "start_fee_usd": 0.00005,
+  "input_schema_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "output_schema_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "input_schema": {
+    "title": "Alpha widgets input",
+    "type": "object",
+    "properties": {
+      "searchQuery": { "type": "string" },
+      "maxItems": { "type": "integer", "minimum": 1, "default": 20 },
+      "startUrls": { "type": "array", "items": { "type": "string" } }
+    }
+  },
+  "output_fields": ["id", "title", "url", "durationSec", "publishedAt", "isHd", "tags"],
+  "locked_at": "2026-12-11T09:00:00Z"
+}

@@ -1,0 +1,25 @@
+# Synthetic actor "alpha": flat id `id`, duration in SECONDS (a string), ISO-8601 dates, `isHd` yes/no.
+actor  = "example/alpha"
+build  = "1.0.4"
+record = "widget.v1"
+
+[cost]
+cap_usd_per_run = 0.50
+events = { result = "widget-result" }
+
+[input.defaults]
+maxItems = 20
+
+[input.aliases]
+query = "searchQuery"
+limit = "maxItems"
+urls  = "startUrls"
+
+[map]
+id          = "id"
+title       = "title"
+url         = "url"
+duration_s  = "durationSec|int"
+uploaded_at = "publishedAt|iso8601"
+hd          = "isHd|bool"
+tags        = "tags|list"

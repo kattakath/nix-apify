@@ -306,9 +306,10 @@ def cmd_profile_validate(args: argparse.Namespace, harness: Harness) -> int:
             validate_profile(root, slug, harness.knobs)
             lines.append(f"{slug}: ok")
         except HarnessError as e:
-            invalid[slug] = e.msg
+            msg = e.msg.removeprefix(f"{slug}: ")  # most messages already name the slug
+            invalid[slug] = msg
             first_code = first_code or e.code
-            lines.append(f"{slug}: {e.msg}")
+            lines.append(f"{slug}: {msg}")
     summary = {"validated": len(slugs), "invalid": _small(invalid), "invalid_total": len(invalid)}
     _emit(args, summary, lines or ["no profiles found"])
     return first_code

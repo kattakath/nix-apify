@@ -4,7 +4,11 @@
 #   nix run               → the nix-apify CLI (packages.default)
 #   nix fmt               → treefmt (nixfmt + ruff format)
 #   nix flake check       → package build (runs pytest), ruff, gitleaks, formatting,
-#                           toolchain-complete, the generated-file drift checks (files:<path>)
+#                           toolchain-complete, the generated-file drift checks (files:<path>),
+#                           cli-spec-drift (docs/cli.md), and the example's and template's consumer
+#                           checks (example-*, template-*: lib.mkConsumer, the same a consumer runs)
+#   lib.mkConsumer        → a consumer flake's apps/packages/checks (nix/consumer.nix)
+#   templates.default     → `nix flake init -t github:kattakath/nix-apify` (templates/consumer)
 #   nix run .#write-files → regenerate LICENSE, .editorconfig, .envrc, .devcontainer, dependabot.yml
 #
 # On the fleet's shared repo shape (github:ismailkattakath/repo-kit, a flake-parts module): the kit owns the
@@ -66,6 +70,13 @@
           __darwinAllowLocalNetworking = true;
           meta.mainProgram = "nix-apify";
         };
+
+      # args: { pkgs, harness ? ./harness.toml, secretItems ? { } } (see nix/consumer.nix).
+      # Returns { apps, packages, checks } for a consumer flake to merge.
+      mkConsumer = import ./nix/consumer.nix {
+        inherit lib;
+        cliFor = package;
+      };
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
       # systems: the kit's list (repo-kit lib/systems.nix).
@@ -80,10 +91,38 @@
         };
       };
 
+      flake = {
+        lib = { inherit mkConsumer; };
+
+        # `nix flake init -t github:kattakath/nix-apify`: a consumer (harness.toml, one synthetic profile +
+        # lock, its record contract, CLAUDE.md, generated AGENTS.md and docs/cli.md), wired to lib.mkConsumer.
+        templates = rec {
+          consumer = {
+            path = ./templates/consumer;
+            description = "a nix-apify consumer: rename [consumer] in harness.toml, then `nix run .#<cli> -- profile add <owner/name>`";
+          };
+          default = consumer;
+        };
+      };
+
       perSystem =
         { pkgs, ... }:
         let
           system = pkgs.stdenv.hostPlatform.system;
+          cli = lib.getExe (package pkgs);
+          prefixed = prefix: lib.mapAttrs' (n: v: lib.nameValuePair "${prefix}-${n}" v);
+          # The example consumer and the template run the SAME consumer checks a real consumer runs.
+          example = mkConsumer {
+            inherit pkgs;
+            harness = ./examples/example_consumer/harness.toml;
+          };
+          template = mkConsumer {
+            inherit pkgs;
+            harness = ./templates/consumer/harness.toml;
+          };
+          templateText = builtins.readFile ./templates/consumer/flake.nix;
+          found =
+            re: lib.unique (map lib.last (builtins.filter builtins.isList (builtins.split re templateText)));
         in
         {
           repoKit = {
@@ -142,7 +181,78 @@
               src = self;
               privateNames = null;
             };
-          };
+
+            # GOES RED WHEN: docs/cli.md differs from the built CLI's `cli spec --format md` (rendered from a
+            # cwd with no harness.toml, so named nix-apify), or a drifted copy passes --check.
+            cli-spec-drift = pkgs.runCommandLocal "cli-spec-drift" { } ''
+              export HOME="$TMPDIR"; cd "$TMPDIR"
+              ${cli} cli spec --format md --check ${./docs/cli.md} \
+                || { echo "cli-spec-drift: regenerate it: \`nix-apify cli spec --format md > docs/cli.md\`" >&2; exit 1; }
+              { cat ${./docs/cli.md}; echo drift; } > mutated
+              if ${cli} cli spec --format md --check mutated >/dev/null 2>&1; then
+                echo "cli-spec-drift: a drifted copy passed --check" >&2; exit 1
+              fi
+              touch "$out"
+            '';
+
+            # GOES RED WHEN: README.md lacks a row of the generated exit-code table (verbatim) or a leaf
+            # command of the generated command table; or a README with one exit row removed passes.
+            readme-current = pkgs.runCommandLocal "readme-current" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              python3 -I ${./nix/readme-check.py} ${./docs/cli.md} ${./README.md}
+              grep -v '^| 3 |' ${./README.md} > mutated
+              if python3 -I ${./nix/readme-check.py} ${./docs/cli.md} mutated 2>/dev/null; then
+                echo "readme-current: a README without exit row 3 passed" >&2; exit 1
+              fi
+              touch "$out"
+            '';
+
+            # GOES RED WHEN: the template's copy of the example's profile, lock or record contract differs
+            # from the example's (the example is the one source; scrape-harness's template/example cmp).
+            template-matches-example = pkgs.runCommandLocal "template-matches-example" { } ''
+              for f in actors/alpha.toml actors/alpha.lock.json records/widget.v1.json; do
+                cmp ${./examples/example_consumer}/$f ${./templates/consumer}/$f \
+                  || { echo "template-matches-example: templates/consumer/$f differs from the example's" >&2; exit 1; }
+              done
+              touch "$out"
+            '';
+
+            # GOES RED WHEN: the template flake names a nix-apify lib function, a mkConsumer argument or a
+            # mkConsumer output that does not exist (read from its text at eval time, as scrape-harness's
+            # template-wiring). Its outputs themselves are evaluated by the template-* checks below.
+            template-wiring =
+              let
+                words = s: builtins.filter (w: w != "") (lib.splitString " " s);
+                call = lib.head (
+                  lib.splitString "\n        };" (lib.last (lib.splitString "lib.mkConsumer {" templateText))
+                );
+                callFound =
+                  re: lib.unique (map lib.last (builtins.filter builtins.isList (builtins.split re call)));
+                args = lib.unique (
+                  lib.concatMap words (callFound "inherit ([^;(]+);") ++ callFound "\n *(# )?([A-Za-z]+) = "
+                );
+                libFns = found "nix-apify\\.lib\\.([A-Za-z]+)";
+                outputs = found "\\(tools pkgs\\)\\.([A-Za-z]+)";
+                missing =
+                  map (n: "lib.${n}") (builtins.filter (n: !(self.lib ? ${n})) libFns)
+                  ++ map (n: "mkConsumer argument ${n}") (
+                    builtins.filter (n: !(lib.functionArgs mkConsumer ? ${n})) args
+                  )
+                  ++ map (n: "mkConsumer output ${n}") (builtins.filter (n: !(template ? ${n})) outputs);
+              in
+              assert libFns != [ ] && args != [ ] && outputs != [ ];
+              pkgs.runCommandLocal "template-wiring" { } ''
+                ${lib.concatMapStrings (
+                  m:
+                  "echo ${lib.escapeShellArg "template-wiring: the template uses ${m}, which nix-apify lacks"} >&2\n"
+                ) missing}
+                ${if missing == [ ] then "touch $out" else "exit 1"}
+              '';
+          }
+          // prefixed "example" example.checks
+          // prefixed "template" template.checks
+          # the wrapper apps themselves: building them runs shellcheck (writeShellApplication)
+          // prefixed "example-app" example.packages
+          // prefixed "template-app" template.packages;
         };
     };
 }
