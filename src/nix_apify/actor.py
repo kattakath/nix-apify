@@ -7,12 +7,15 @@ clock), so `--check` is a byte comparison and the flake drift gate.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
 
-from nix_apify.errors import EXIT_USAGE, HarnessError
+from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
 
 DATASET_SCHEMA = Path(".actor") / "dataset_schema.json"
 _DROPPED = ("$schema", "$id")  # identify the contract document, not the fields it describes
@@ -29,7 +32,14 @@ def _contract_name(root: Path) -> str:
         raise HarnessError(EXIT_USAGE, "actor.toml is unreadable or not valid TOML") from None
     contract = manifest.get("contract")
     name = contract.get("name") if isinstance(contract, dict) else None
-    if not isinstance(name, str) or not name or "/" in name or "\\" in name or name.startswith("."):
+    if (
+        not isinstance(name, str)
+        or not name
+        or "/" in name
+        or "\\" in name
+        or name.startswith(".")
+        or any(ord(c) < 32 or ord(c) == 127 for c in name)
+    ):
         raise HarnessError(EXIT_USAGE, "actor.toml: [contract] name is required (a record contract name)")
     return name
 
@@ -82,6 +92,24 @@ def render_dataset_schema(contract: dict[str, Any]) -> str:
     return json.dumps(doc, indent=2, sort_keys=False) + "\n"
 
 
+def _write_atomic(target: Path, data: bytes, rel: Path) -> None:
+    """Temp file in the target's directory, then os.replace; a failure names the path only."""
+    tmp = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".gen-schemas-")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, target)
+        tmp = None
+    except OSError:
+        raise HarnessError(EXIT_FAILURE, f"cannot write {rel}") from None
+    finally:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
 def gen_schemas(root: Path, check: bool) -> list[Path]:
     """Write the generated schema files under `root`; returns the paths (relative to `root`) that were
     written, or with `check=True` the ones that differ (missing counts) and nothing is written."""
@@ -91,6 +119,5 @@ def gen_schemas(root: Path, check: bool) -> list[Path]:
     if current == want:
         return []
     if not check:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(want)
+        _write_atomic(target, want, DATASET_SCHEMA)
     return [DATASET_SCHEMA]

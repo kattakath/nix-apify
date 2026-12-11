@@ -78,3 +78,25 @@ def test_missing_manifest_or_contract_exit_2(root):
     with pytest.raises(HarnessError) as e:
         actor.gen_schemas(root, check=False)
     assert e.value.code == EXIT_USAGE and "actor.toml" in e.value.msg
+
+
+@pytest.mark.parametrize("toml_name", ['"../x"', '"a/b"', '".hidden"', r'"x\\y"', r'"a\u0000b"', r'"a\nb"'])
+def test_unsafe_contract_name_exit_2(root, toml_name):
+    (root / "actor.toml").write_text(f"[contract]\nname = {toml_name}\n", encoding="utf-8")
+    with pytest.raises(HarnessError) as e:
+        actor.gen_schemas(root, check=False)
+    assert e.value.code == EXIT_USAGE and "contract" in e.value.msg
+    assert not (root / ".actor").exists()
+
+
+def test_write_error_is_clean_exit_1_and_atomic(root):
+    (root / ".actor").write_text("not a directory", encoding="utf-8")  # the write cannot succeed
+    with pytest.raises(HarnessError) as e:
+        actor.gen_schemas(root, check=False)
+    assert e.value.code == EXIT_FAILURE and ".actor" in e.value.msg
+    assert (root / ".actor").read_text() == "not a directory"
+
+
+def test_write_leaves_no_temp_file(root):
+    actor.gen_schemas(root, check=False)
+    assert [p.name for p in (root / ".actor").iterdir()] == ["dataset_schema.json"]
