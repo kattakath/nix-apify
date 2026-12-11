@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import os
 import tempfile
@@ -32,9 +31,16 @@ from nix_apify.errors import (
 )
 from nix_apify.ledger import TERMINAL, Ledger, validate_run_id
 from nix_apify.normalize import NormalizeResult, normalize_run
-from nix_apify.plan import PPE, Plan, make_plan, write_plan
-from nix_apify.pricing import resolve_events, start_fee
-from nix_apify.profile import Lock, Profile, load_lock, load_profile
+from nix_apify.plan import Plan, check_cap, check_minimal_cap, make_plan, plan_hash_of, write_plan
+from nix_apify.pricing import (
+    PPE,
+    current_pricing,
+    minimal_max_charge,
+    platform_usage_paid_by_user,
+    resolve_events,
+    start_fee,
+)
+from nix_apify.profile import Lock, Profile, load_lock, load_profile, validate_against_lock
 
 DEFAULT_DEADLINE_S = 3600
 POLL_PAUSE_S = 2.0
@@ -71,8 +77,8 @@ def revalidate_plan(plan: Plan, profile: Profile, lock: Lock) -> Plan:
     """A stored plan against TODAY's lock: hash drift -> 5, bad input -> 2, over cap -> 3."""
     if lock.pricing_model != PPE:
         raise HarnessError(EXIT_PRICING, f"{plan.slug}: pricing model {lock.pricing_model!r} is not {PPE}")
-    digest = hashlib.sha256((plan.slug + lock.build_number + plan.canonical).encode("utf-8")).hexdigest()
-    if digest[:16] != plan.plan_hash:
+    validate_against_lock(profile, lock)  # one home for the profile <-> lock agreement rules
+    if plan_hash_of(plan.slug, lock.build_number, plan.canonical) != plan.plan_hash:
         raise HarnessError(
             EXIT_DRIFT, f"{plan.slug}: plan {plan.plan_hash} no longer matches the lock; re-plan"
         )
@@ -80,33 +86,27 @@ def revalidate_plan(plan: Plan, profile: Profile, lock: Lock) -> Plan:
     if errors:
         raise HarnessError(EXIT_USAGE, f"{plan.slug}: plan input no longer valid for the lock")
     projected = projected_max(profile, lock, plan.limit)
-    if projected > profile.cap_usd_per_run:
-        raise HarnessError(
-            EXIT_COST,
-            f"{plan.slug}: projected ${projected:.5f} exceeds cap ${profile.cap_usd_per_run:.5f} per run",
-        )
+    check_cap(profile, lock, projected)
     return dataclasses.replace(plan, projected_usd=projected, cap_usd=profile.cap_usd_per_run)
 
 
-# --- live price check (R29) --------------------------------------------------------------
-def current_pricing(actor: dict[str, Any], now: datetime) -> dict[str, Any] | None:
-    infos = [p for p in actor.get("pricingInfos") or [] if isinstance(p, dict)]
-    if not infos:
-        return None
-    stamp = ts(now)
-
-    def started(p: dict[str, Any]) -> str:
-        return str(p.get("startedAt") or "")
-
-    live = [p for p in infos if started(p)[:19] + "Z" <= stamp] or infos
-    return max(live, key=started)
-
-
+# --- live price check (R29, R40) -----------------------------------------------------------
 def check_live_prices(api: ApifyApi, profile: Profile, lock: Lock, now: datetime) -> None:
     actor = api.actor(lock.actor)
+    # I4: prices are read by name but the run starts by id; both must name the same Actor
+    if actor.get("id") != lock.actor_id:
+        raise HarnessError(EXIT_DRIFT, f"{profile.slug}: actor identity changed since the lock (id differs)")
     pricing = current_pricing(actor, now)
     if pricing is None or pricing.get("pricingModel") != PPE:
         raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live pricing model is not {PPE}")
+    if platform_usage_paid_by_user(pricing):
+        raise HarnessError(
+            EXIT_PRICING, f"{profile.slug}: platform usage billed to the user: not projectable in v1"
+        )
+    readable, minimal = minimal_max_charge(pricing)
+    if not readable:
+        raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live minimalMaxTotalChargeUsd is unreadable")
+    check_minimal_cap(profile, minimal)
     charge = (pricing.get("pricingPerEvent") or {}).get("actorChargeEvents")
     charge = charge if isinstance(charge, dict) else {}
     resolved = resolve_events(actor, charge)  # the shared resolver: flat, or the user's tier / worst case

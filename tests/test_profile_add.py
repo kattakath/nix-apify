@@ -338,3 +338,70 @@ def test_lone_surrogate_name_exits_2_and_writes_nothing(stub_api, api, tmp_path)
         _added(stub_api, api, tmp_path, actor=actor)
     assert e.value.code == EXIT_USAGE
     assert list(tmp_path.iterdir()) == []
+
+
+# --- I3 / I4 (R40): platform usage billed to the user, the minimum cap, the actor's identity ---
+def _pricing(actor_body, **fields):
+    actor_body["data"]["pricingInfos"][0].update(fields)
+    return actor_body
+
+
+def test_add_records_minimal_max_total_charge(stub_api, api, tmp_path):
+    _, lock_path = _added(stub_api, api, tmp_path)
+    assert json.loads(lock_path.read_text())["minimal_max_total_charge_usd"] == 0.5
+    assert load_lock(lock_path).minimal_max_total_charge_usd == 0.5
+
+
+def test_add_records_null_when_no_minimum(stub_api, api, tmp_path):
+    actor = fixture("actor.json")
+    del actor["data"]["pricingInfos"][0]["minimalMaxTotalChargeUsd"]
+    _, lock_path = _added(stub_api, api, tmp_path, actor=actor)
+    assert json.loads(lock_path.read_text())["minimal_max_total_charge_usd"] is None
+
+
+@pytest.mark.parametrize("flag", [True, "yes", 1])  # only absent or false passes (fail closed)
+def test_add_refuses_platform_usage_paid_by_user(stub_api, api, tmp_path, flag):
+    actor = _pricing(fixture("actor.json"), isPPEPlatformUsagePaidByUser=flag)
+    with pytest.raises(HarnessError) as e:
+        _added(stub_api, api, tmp_path, actor=actor)
+    assert e.value.code == EXIT_PRICING and "platform usage" in e.value.msg
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_add_accepts_platform_flag_false(stub_api, api, tmp_path):
+    actor = _pricing(fixture("actor.json"), isPPEPlatformUsagePaidByUser=False)
+    _added(stub_api, api, tmp_path, actor=actor)
+
+
+def test_add_refuses_unreadable_minimum(stub_api, api, tmp_path):
+    actor = _pricing(fixture("actor.json"), minimalMaxTotalChargeUsd="lots")
+    with pytest.raises(HarnessError) as e:
+        _added(stub_api, api, tmp_path, actor=actor)
+    assert e.value.code == EXIT_PRICING
+    assert list(tmp_path.iterdir()) == []
+
+
+def _check_after(stub_api, api, tmp_path, changed_actor):
+    live = {"actor": fixture("actor.json")}
+    stub_api.register("GET", ACTOR_PATH, lambda rec: live["actor"])
+    stub_api.register("GET", BUILD_PATH, _build(DATASET))
+    add(NAME, tmp_path, KNOBS, api, now=NOW)
+    live["actor"] = changed_actor
+    return check("widget-finder", tmp_path, api, now=NOW)
+
+
+def test_check_reports_actor_id_change(stub_api, api, tmp_path):
+    drift = _check_after(stub_api, api, tmp_path, _actor(id="otherAct00000001"))
+    assert drift.changed == ["actor_id"]
+
+
+def test_check_reports_minimal_max_charge_change(stub_api, api, tmp_path):
+    changed = _pricing(fixture("actor.json"), minimalMaxTotalChargeUsd=1)
+    assert _check_after(stub_api, api, tmp_path, changed).changed == ["minimal_max_total_charge_usd"]
+
+
+def test_check_refuses_platform_usage_paid_by_user(stub_api, api, tmp_path):
+    changed = _pricing(fixture("actor.json"), isPPEPlatformUsagePaidByUser=True)
+    with pytest.raises(HarnessError) as e:
+        _check_after(stub_api, api, tmp_path, changed)
+    assert e.value.code == EXIT_PRICING

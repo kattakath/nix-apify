@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,9 @@ import jsonschema
 
 from nix_apify.cost import projected_max
 from nix_apify.errors import EXIT_COST, EXIT_PRICING, EXIT_USAGE, HarnessError
+from nix_apify.pricing import PPE
 from nix_apify.profile import Lock, Profile, validate_against_lock
 
-PPE = "PAY_PER_EVENT"
 _HASH_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
@@ -101,14 +102,36 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
         raise HarnessError(EXIT_USAGE, f"{profile.slug}: input invalid at {where}: {e.validator}")
 
     projected = projected_max(profile, lock, limit)
+    check_cap(profile, lock, projected)
+    canonical = _canonical(inp)
+    plan_hash = plan_hash_of(profile.slug, lock.build_number, canonical)
+    return Plan(profile.slug, inp, canonical, plan_hash, limit, projected, profile.cap_usd_per_run)
+
+
+def plan_hash_of(slug: str, build: str, canonical: str) -> str:
+    """The ONE plan-hash formula (make_plan writes it, revalidate_plan re-derives it)."""
+    return hashlib.sha256((slug + build + canonical).encode("utf-8")).hexdigest()[:16]
+
+
+def check_minimal_cap(profile: Profile, minimal: Any) -> None:
+    """The Actor's minimalMaxTotalChargeUsd above our cap: the server's handling is unconfirmed (it may
+    raise the cap or reject), so refuse (R40)."""
+    if minimal is not None and Decimal(str(profile.cap_usd_per_run)) < Decimal(str(minimal)):
+        raise HarnessError(
+            EXIT_COST,
+            f"{profile.slug}: cap ${profile.cap_usd_per_run:.5f} per run is below the Actor's "
+            f"minimalMaxTotalChargeUsd ${float(minimal):.5f}",
+        )
+
+
+def check_cap(profile: Profile, lock: Lock, projected: float) -> None:
+    """Plan-time cap rules, shared by make_plan and revalidate_plan: projected fits, cap >= locked minimum."""
     if projected > profile.cap_usd_per_run:
         raise HarnessError(
             EXIT_COST,
             f"{profile.slug}: projected ${projected:.5f} exceeds cap ${profile.cap_usd_per_run:.5f} per run",
         )
-    canonical = _canonical(inp)
-    digest = hashlib.sha256((profile.slug + lock.build_number + canonical).encode("utf-8")).hexdigest()
-    return Plan(profile.slug, inp, canonical, digest[:16], limit, projected, profile.cap_usd_per_run)
+    check_minimal_cap(profile, lock.minimal_max_total_charge_usd)
 
 
 def plan_path(state_root: Path, plan_hash: str) -> Path:

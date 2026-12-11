@@ -13,6 +13,7 @@ import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
+from nix_apify.pricing import PPE
 from nix_apify.transforms import TransformError, parse_spec, source_paths
 
 
@@ -40,6 +41,7 @@ class Lock:
     events: dict[str, float]
     price_tier: str
     start_fee_usd: float
+    minimal_max_total_charge_usd: float | None  # the Actor's minimum maxTotalChargeUsd; None when unset
     input_schema_sha256: str
     output_schema_sha256: str
     input_schema: dict[str, Any]
@@ -133,6 +135,11 @@ def load_lock(path: Path) -> Lock:
             **raw,
             "events": {k: float(v) for k, v in raw["events"].items()},
             "start_fee_usd": float(raw["start_fee_usd"]),
+            "minimal_max_total_charge_usd": (
+                None
+                if raw["minimal_max_total_charge_usd"] is None
+                else float(raw["minimal_max_total_charge_usd"])
+            ),
         }
     )
 
@@ -160,8 +167,8 @@ def validate_profile(root: Path, slug: str, knobs: list[str]) -> Profile:
     profile = load_profile(actors / f"{slug}.toml")
     lock = load_lock(actors / f"{slug}.lock.json")
     validate_against_lock(profile, lock)
-    if lock.pricing_model != "PAY_PER_EVENT":
-        raise HarnessError(EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is not PAY_PER_EVENT")
+    if lock.pricing_model != PPE:
+        raise HarnessError(EXIT_PRICING, f"{slug}: pricing model {lock.pricing_model!r} is not {PPE}")
     # `limit` is schema-required and read by plan whether or not it is a declared knob
     undeclared = sorted(set(profile.aliases) - set(knobs) - {"limit"})
     if undeclared:

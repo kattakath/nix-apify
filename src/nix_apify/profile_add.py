@@ -19,13 +19,22 @@ from typing import Any
 
 from nix_apify.api import ApifyApi, input_schema_of
 from nix_apify.errors import EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
-from nix_apify.plan import PPE
-from nix_apify.pricing import FLAT, lock_tier, resolve_events, start_fee
+from nix_apify.pricing import (
+    FLAT,
+    PPE,
+    current_pricing,
+    lock_tier,
+    minimal_max_charge,
+    platform_usage_paid_by_user,
+    resolve_events,
+    start_fee,
+)
 from nix_apify.profile import Lock, load_lock, load_profile, validate_against_lock
-from nix_apify.runner import current_pricing, ts, utc_now
+from nix_apify.runner import ts, utc_now
 
 DEFAULT_CAP_USD = "0.50"
 DRIFT_FIELDS = (
+    "actor_id",
     "build",
     "input_schema",
     "output_schema",
@@ -33,6 +42,7 @@ DRIFT_FIELDS = (
     "events",
     "price_tier",
     "start_fee",
+    "minimal_max_total_charge_usd",
 )
 # knob -> input properties it commonly maps to, after an exact-name match fails
 SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -82,6 +92,9 @@ class _Live:
     start_fee: Decimal | None
     tier: str
     unreadable: bool
+    platform_paid: bool = False  # isPPEPlatformUsagePaidByUser: compute billed to the user (R40)
+    minimal_readable: bool = True
+    minimal: Decimal | None = None  # minimalMaxTotalChargeUsd
 
 
 def _live_pricing(actor: dict[str, Any], now: datetime) -> _Live:
@@ -94,13 +107,22 @@ def _live_pricing(actor: dict[str, Any], now: datetime) -> _Live:
     resolved = resolve_events(actor, charge)
     fee = start_fee(actor, charge)
     priced = [v for v in (*resolved.values(), fee) if v is not None]
+    minimal_readable, minimal = minimal_max_charge(pricing)
     return _Live(
         pricing.get("pricingModel"),
         {k: v[0] if v else None for k, v in resolved.items()},
         fee[0] if fee else None,
         lock_tier([tag for _, tag in priced]),
         unreadable=fee is None or any(v is None for v in resolved.values()),
+        platform_paid=platform_usage_paid_by_user(pricing),
+        minimal_readable=minimal_readable,
+        minimal=minimal,
     )
+
+
+def _refuse_platform_usage(name: str, live: _Live) -> None:
+    if live.model == PPE and live.platform_paid:
+        raise HarnessError(EXIT_PRICING, f"{name}: platform usage billed to the user: not projectable in v1")
 
 
 def _slug_of(full_name: str) -> str:
@@ -193,8 +215,12 @@ def add(
         raise HarnessError(EXIT_PRICING, f"{full_name}: pricing model {live.model!r} is not {PPE}")
     if not live.events:
         raise HarnessError(EXIT_PRICING, f"{full_name}: no per-item pay-per-event events to price")
-    if live.unreadable or live.start_fee is None:
-        raise HarnessError(EXIT_PRICING, f"{full_name}: an event price (or the start fee) is unreadable")
+    _refuse_platform_usage(full_name, live)
+    if live.unreadable or live.start_fee is None or not live.minimal_readable:
+        raise HarnessError(
+            EXIT_PRICING,
+            f"{full_name}: an event price, the start fee or minimalMaxTotalChargeUsd is unreadable",
+        )
     tagged = (actor.get("taggedBuilds") or {}).get("latest")
     if not isinstance(tagged, dict) or not tagged.get("buildId") or not tagged.get("buildNumber"):
         raise HarnessError(EXIT_FAILURE, f"{full_name}: no latest tagged build")
@@ -212,6 +238,7 @@ def add(
         "events": {k: float(v) for k, v in live.events.items() if v is not None},
         "price_tier": live.tier,
         "start_fee_usd": float(live.start_fee),
+        "minimal_max_total_charge_usd": None if live.minimal is None else float(live.minimal),
         "input_schema_sha256": _canonical_hash(input_schema),
         "output_schema_sha256": _canonical_hash(dataset),
         "input_schema": input_schema,
@@ -250,6 +277,8 @@ def check(slug: str, actors_dir: Path, api: ApifyApi, now: datetime | None = Non
     lock: Lock = load_lock(Path(actors_dir) / f"{slug}.lock.json")
     actor = api.actor(lock.actor)
     changed: set[str] = set()
+    if actor.get("id") != lock.actor_id:  # the name now resolves to a different Actor than the lock's
+        changed.add("actor_id")
 
     latest = (actor.get("taggedBuilds") or {}).get("latest")
     if not isinstance(latest, dict) or str(latest.get("buildNumber")) != lock.build_number:
@@ -268,9 +297,15 @@ def check(slug: str, actors_dir: Path, api: ApifyApi, now: datetime | None = Non
             changed.add("output_schema")
 
     live = _live_pricing(actor, now)
+    _refuse_platform_usage(slug, live)
     if live.model != lock.pricing_model:
         changed.add("pricing_model")
     else:
+        locked_min = lock.minimal_max_total_charge_usd
+        if not live.minimal_readable or live.minimal != (
+            None if locked_min is None else Decimal(str(locked_min))
+        ):
+            changed.add("minimal_max_total_charge_usd")
         locked = {k: Decimal(str(v)) for k, v in lock.events.items()}
         if live.events != locked:
             changed.add("events")

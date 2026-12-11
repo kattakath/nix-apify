@@ -198,3 +198,26 @@ def test_cli_plan_over_cap_exit_3(consumer, capsys):
     root, _ = consumer
     rc = cli.main(["--harness", str(root / "harness.toml"), "plan", "widget-finder", "--in", "limit=100"])
     assert rc == EXIT_COST
+
+
+# --- I3 / R40: a cap below the Actor's minimalMaxTotalChargeUsd is refused at plan time ------
+def test_cap_below_minimal_max_charge_exit_3(profile, lock):
+    lk = dataclasses.replace(lock, minimal_max_total_charge_usd=0.75)
+    with pytest.raises(HarnessError) as e:
+        make_plan(profile, lk, {"limit": "5"}, KNOBS)
+    assert e.value.code == EXIT_COST
+    assert "0.75" in e.value.msg and "0.50" in e.value.msg
+
+
+def test_cap_at_minimal_max_charge_passes(profile, lock):
+    lk = dataclasses.replace(lock, minimal_max_total_charge_usd=0.5)
+    assert make_plan(profile, lk, {"limit": "5"}, KNOBS).cap_usd == 0.5
+
+
+def test_revalidate_refuses_cap_below_minimal(profile, lock):
+    from nix_apify.runner import revalidate_plan
+
+    plan = make_plan(profile, lock, {"limit": "5"}, KNOBS)
+    with pytest.raises(HarnessError) as e:
+        revalidate_plan(plan, profile, dataclasses.replace(lock, minimal_max_total_charge_usd=0.6))
+    assert e.value.code == EXIT_COST

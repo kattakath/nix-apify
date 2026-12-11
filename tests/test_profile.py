@@ -188,3 +188,25 @@ def test_build_pattern_one_source():
     profile = json.loads(schema_path("actor-profile.v1.json").read_text())["properties"]["build"]
     lock = json.loads(schema_path("actor-lock.v1.json").read_text())["properties"]["build_number"]
     assert profile["pattern"] == lock["pattern"] == "^" + BUILD_RE.pattern + "$"
+
+
+def test_lock_minimal_max_charge_nullable():
+    assert load_lock(LOCK).minimal_max_total_charge_usd is None
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d.pop("minimal_max_total_charge_usd"),
+        lambda d: d.update(minimal_max_total_charge_usd=-1),
+        lambda d: d.update(minimal_max_total_charge_usd="0.5"),
+    ],
+)
+def test_lock_minimal_max_charge_schema(tmp_path, mutate):
+    d = json.loads(LOCK.read_text())
+    mutate(d)
+    p = tmp_path / "l.lock.json"
+    p.write_text(json.dumps(d))
+    with pytest.raises(HarnessError) as e:
+        load_lock(p)
+    assert e.value.code == EXIT_USAGE

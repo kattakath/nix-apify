@@ -7,6 +7,7 @@
   "events": { "widget-result": 0.001 },
   "price_tier": "FLAT",
   "start_fee_usd": 0.00005,
+  "minimal_max_total_charge_usd": null,
   "input_schema_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "output_schema_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "input_schema": {

@@ -29,8 +29,8 @@ Do not edit. `widgets cli spec --format md --check <this file>` fails on drift.
 | 0 | ok |
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage or config error (bad flag, harness, profile, lock, contract; env var unset) |
-| 3 | cost refusal: over the per-run or the monthly cap, or no limit to project from |
-| 4 | unsupported pricing model (not pay-per-event) |
+| 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
+| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published) |

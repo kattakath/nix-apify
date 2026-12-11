@@ -14,6 +14,7 @@ from nix_apify.errors import (
     EXIT_COST,
     EXIT_DRIFT,
     EXIT_FAILURE,
+    EXIT_PRICING,
     EXIT_UPSTREAM,
     EXIT_USAGE,
     HarnessError,
@@ -656,3 +657,83 @@ def test_infinite_live_memory_exit_5(memory, plan, profile, lock, harness, api, 
     with pytest.raises(HarnessError) as e:
         _go(plan, profile, lock, harness, api, ledger)
     assert e.value.code == EXIT_DRIFT and not stub_api.calls("POST", POST)
+
+
+# --- final review I3 / I4 / I5: the paid path, end to end ---------------------------------------
+def _mutated(change):
+    live = _live_actor()
+    change(live["data"])
+    return live
+
+
+def _info(d):
+    return d["pricingInfos"][0]
+
+
+def _charge_events(d):
+    return _info(d)["pricingPerEvent"]["actorChargeEvents"]
+
+
+LIVE_REFUSALS = {
+    # R29: live model is not pay-per-event -> 5 (drift against the lock)
+    "non-ppe": (lambda d: _info(d).update(pricingModel="FLAT_PRICE_PER_MONTH"), EXIT_DRIFT),
+    "start-fee-price-rise": (
+        lambda d: _charge_events(d)["apify-actor-start"].update(eventPriceUsd=0.0001),
+        EXIT_DRIFT,
+    ),
+    "start-fee-memory-rise": (lambda d: d["defaultRunOptions"].update(memoryMbytes=4096), EXIT_DRIFT),
+    "event-removed": (lambda d: _charge_events(d).pop("widget-detail"), EXIT_DRIFT),
+    # I4: the price list checked must be the actor that will be charged
+    "actor-id-mismatch": (lambda d: d.update(id="ZzOtherActor0001"), EXIT_DRIFT),
+    # I3: platform compute billed to the user is not projectable -> 4
+    "platform-usage-paid": (lambda d: _info(d).update(isPPEPlatformUsagePaidByUser=True), EXIT_PRICING),
+    "platform-usage-unreadable": (lambda d: _info(d).update(isPPEPlatformUsagePaidByUser="no"), EXIT_PRICING),
+    # I3: the server's minimum cap rose above this profile's cap -> 3
+    "minimal-above-cap": (lambda d: _info(d).update(minimalMaxTotalChargeUsd=0.75), EXIT_COST),
+    "minimal-unreadable": (lambda d: _info(d).update(minimalMaxTotalChargeUsd="lots"), EXIT_DRIFT),
+}
+
+
+@pytest.mark.parametrize("case", sorted(LIVE_REFUSALS))
+def test_live_check_refuses_with_zero_posts(case, plan, profile, lock, harness, api, ledger, stub_api):
+    change, code = LIVE_REFUSALS[case]
+    _wire(stub_api, live=_mutated(change))
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == code, e.value.msg
+    assert stub_api.calls("POST", POST) == []
+    assert ledger.entries() == []  # refused before the write-ahead intent
+
+
+def test_live_minimal_at_cap_passes(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api, live=_mutated(lambda d: _info(d).update(minimalMaxTotalChargeUsd=0.5)))
+    _go(plan, profile, lock, harness, api, ledger)
+    assert len(stub_api.calls("POST", POST)) == 1
+
+
+def _paid_query(stub_api, lock):
+    posts = stub_api.calls("POST", POST)
+    assert len(posts) == 1
+    return posts[0].query
+
+
+def test_cli_run_posts_pinned_build_and_cap(consumer, stub_api, monkeypatch, capsys, lock):
+    monkeypatch.setattr("nix_apify.runner.SETTLE_S", 0.0)
+    _wire(stub_api)
+    monkeypatch.setenv("APIFY_TOKEN", "tok-test")
+    monkeypatch.setenv("NIX_APIFY_API_BASE", stub_api.base)
+    args = ["--harness", str(consumer), "plan", "widget-finder", "--in", "limit=10", "--json"]
+    assert cli.main(args) == 0
+    plan_hash = json.loads(capsys.readouterr().out)["plan_hash"]
+    assert cli.main(["--harness", str(consumer), "run", "--plan-hash", plan_hash]) == 0
+    assert _paid_query(stub_api, lock) == {"build": lock.build_number, "maxTotalChargeUsd": "0.5"}
+
+
+def test_cli_refresh_posts_pinned_build_and_cap(consumer, stub_api, monkeypatch, capsys, lock):
+    monkeypatch.setattr("nix_apify.runner.SETTLE_S", 0.0)
+    _wire(stub_api)
+    monkeypatch.setenv("APIFY_TOKEN", "tok-test")
+    monkeypatch.setenv("NIX_APIFY_API_BASE", stub_api.base)
+    args = ["--harness", str(consumer), "refresh", "widget-finder", "--in", "limit=10"]
+    assert cli.main(args) == 0, capsys.readouterr().err
+    assert _paid_query(stub_api, lock) == {"build": lock.build_number, "maxTotalChargeUsd": "0.5"}

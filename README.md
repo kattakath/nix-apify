@@ -21,8 +21,10 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   `maxTotalChargeUsd`. The projected worst case must fit that cap, **and** the month-to-date total
   plus the full per-run cap must fit `harness.toml [budget] monthly_usd`, or the run is refused
   (exit 3) before any spend. A run counts at its cap until its actual charge is known.
-- **Pay-per-event only.** Any other pricing model is refused (exit 4); a lock records the pinned
-  build, schemas and prices, and `profile check` reports drift (exit 5).
+- **Pay-per-event only.** Any other pricing model, or platform usage billed to the user, is refused
+  (exit 4). A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
+  schemas, prices and minimum charge cap; `profile check` reports drift (exit 5), and every paid run
+  re-checks the live Actor's id and prices before it starts.
 - **A new Actor is a profile, never code.** A profile maps raw fields to the record through a small
   fixed set of transforms (`int`, `float`, `bool`, `iso8601`, `relative_ago`, `minutes_to_s`,
   `list`, `lower`, `first`, `coalesce(a,b)`, `const(x)`). The example consumer proves it: three
@@ -70,6 +72,7 @@ Or wire an existing flake to the library function:
 `mkConsumer` returns `apps.<cli>` (the CLI renamed, run against the checkout's `harness.toml`),
 `apps.refresh` (reads the token by Keychain item name through `secret exec`), and the checks
 `profiles-valid`, `cli-spec-drift` and `agents-md-drift`.
+The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourself and run `apps.<cli>`.
 
 ## Usage
 
@@ -98,8 +101,8 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 0 | ok |
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage or config error (bad flag, harness, profile, lock, contract; env var unset) |
-| 3 | cost refusal: over the per-run or the monthly cap, or no limit to project from |
-| 4 | unsupported pricing model (not pay-per-event) |
+| 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
+| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published) |
