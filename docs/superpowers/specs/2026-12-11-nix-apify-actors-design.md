@@ -1,6 +1,6 @@
 # nix-apify Plan 2: producing and publishing Actors (design, 2026-12-11)
 
-> Status: draft for operator approval. Extends § 5.4 of `2026-12-11-nix-apify-design.md`; where they
+> Status: approved by the operator 2026-12-11. Extends § 5.4 of `2026-12-11-nix-apify-design.md`; where they
 > differ, this document wins. Nothing here names a private consumer.
 
 ## 1. Intent and why
