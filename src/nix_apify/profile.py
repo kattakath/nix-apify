@@ -27,7 +27,7 @@ class Profile:
     build: str
     record: str
     cap_usd_per_run: float
-    events: dict[str, str]  # [cost] events as written: label -> Apify event name
+    events: dict[str, str] = field(default_factory=dict)  # [cost] events: label -> Apify event name
     input_defaults: dict[str, Any] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     map: dict[str, str] = field(default_factory=dict)
@@ -40,10 +40,6 @@ class Profile:
     def per_item_events(self) -> list[str]:
         """The Apify event names, in order (the values of `events`): the ONE source is `events`."""
         return list(self.events.values())
-
-    events: dict[str, str] = field(
-        default_factory=dict
-    )  # [cost] events as written: label -> Apify event name
 
 
 @dataclass(frozen=True)
