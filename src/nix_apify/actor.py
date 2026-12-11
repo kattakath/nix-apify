@@ -38,6 +38,8 @@ class Manifest:
     actor_name: str | None = None
     pricing_enabled: bool | None = None
     publish_intent: str | None = None
+    generic: bool = False
+    target_sites: tuple[str, ...] = ()
     apify_token_item: str | None = None
 
 
@@ -81,6 +83,8 @@ def load_manifest(root: Path) -> Manifest:
         actor_name=actor_sec.get("name"),
         pricing_enabled=raw.get("pricing", {}).get("enabled"),
         publish_intent=raw.get("publish", {}).get("intent"),
+        generic=raw.get("publish", {}).get("generic", False),
+        target_sites=tuple(raw.get("publish", {}).get("target_sites", [])),
         apify_token_item=item,
     )
 
@@ -362,3 +366,131 @@ def push(root: Path, run: _RunFn = subprocess.run, *, tests_run: _RunFn = subpro
     except OSError:
         print("`secret` could not be started (not on PATH)", file=sys.stderr)
         return EXIT_USAGE
+
+
+# ---- publish-check ----------------------------------------------------------------------------------
+
+README_HEADINGS = ("What it does", "Input", "Output", "Pricing", "Limits", "Legal")
+# A STARTING set, not a complete privacy review: a contract field named like one of these (exactly, or as
+# `<prefix>_term` / `term_<suffix>`; camelCase is read as snake_case) is refused for a Store listing.
+PERSONAL_DATA_TERMS = (
+    "email", "phone", "address", "birth", "first_name", "last_name", "full_name", "ssn", "passport",
+)  # fmt: skip
+PAY_PER_EVENT = ".actor/pay_per_event.json"
+_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def _readme_problems(root: Path) -> list[str]:
+    name = "README.md"
+    actor_json, _ = _read_json_object(root, ".actor/actor.json")
+    declared = actor_json.get("readme") if actor_json else None
+    if isinstance(declared, str) and declared:
+        name = declared
+    # the declared path is relative to .actor/ (Apify) or the root; accept the root-relative file first
+    base = root / ".actor"
+    path = next(
+        (c for c in ((base / name).resolve(), (root / name).resolve()) if c.is_file()),
+        (base / name).resolve(),
+    )
+    if not path.is_relative_to(root.resolve()):
+        return [f"{name}: readme path is outside the Actor root"]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [f"{name}: not found"]
+    except (OSError, UnicodeDecodeError):
+        return [f"{name}: unreadable"]
+    seen: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and line.startswith("## "):
+            seen.append(line[3:].rstrip())
+    out = []
+    for heading in README_HEADINGS:
+        count = seen.count(heading)
+        if count == 0:
+            out.append(f"{name}: section `## {heading}` is missing")
+        elif count > 1:
+            out.append(f"{name}: section `## {heading}` appears more than once")
+    return out
+
+
+def _event_problems(doc: Any) -> list[str]:
+    """Apify's pay_per_event.json: a map {eventName: {eventTitle, eventDescription, eventPriceUsd}}; a list
+    of the same objects each carrying `eventName` is accepted too. Every event needs eventPriceUsd > 0."""
+    rel = PAY_PER_EVENT
+    if isinstance(doc, dict):
+        events = list(doc.items())
+    elif isinstance(doc, list):
+        events = [(e.get("eventName") if isinstance(e, dict) else None, e) for e in doc]
+    else:
+        return [f"{rel}: must be a map of events or a list of events"]
+    if not events:
+        return [f"{rel}: no events"]
+    out = []
+    for i, (name, event) in enumerate(events):
+        label = name if isinstance(name, str) and name else f"#{i}"
+        price = event.get("eventPriceUsd") if isinstance(event, dict) else None
+        if not isinstance(price, int | float) or isinstance(price, bool) or not price > 0:
+            out.append(f"{rel}: event {label}: eventPriceUsd must be a number above 0")
+    return out
+
+
+def _pricing_problems(root: Path, manifest: Manifest) -> list[str]:
+    if manifest.pricing_enabled is not True:
+        return ["actor.toml: [pricing] enabled must be true"]
+    doc, err = _read_json_object_any(root, PAY_PER_EVENT)
+    return [err] if err else _event_problems(doc)
+
+
+def _read_json_object_any(root: Path, rel: str) -> tuple[Any, str | None]:
+    try:
+        return json.loads((root / rel).read_text(encoding="utf-8")), None
+    except FileNotFoundError:
+        return None, f"{rel}: not found (pricing is enabled)"
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, f"{rel}: unreadable or not valid JSON"
+
+
+def _personal(name: str) -> str | None:
+    snake = _CAMEL.sub("_", name).lower()
+    for term in PERSONAL_DATA_TERMS:
+        if snake == term or snake.startswith(term + "_") or snake.endswith("_" + term):
+            return term
+    return None
+
+
+def _personal_fields(node: Any, parts: list[str], names: bool, out: list[str]) -> None:
+    """Names under every `properties` map, at any depth; the field name is schema-supplied, so safe to print."""
+    if isinstance(node, dict):
+        for key, child in node.items():
+            if not names and key in _DATA_VALUES:
+                continue
+            if names and key != "patternProperties" and _personal(key):
+                out.append(f"personal-data field name at {_pointer([*parts, key])}")
+            _personal_fields(child, [*parts, key], not names and key == "properties", out)
+    elif isinstance(node, list):
+        for i, child in enumerate(node):
+            _personal_fields(child, [*parts, str(i)], False, out)
+
+
+def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
+    """Every reason this Actor must not be published to the Store: push-check's, plus the Store rules.
+    Offline; never prints a matched text."""
+    problems, manifest = _check(root, run)
+    problems += _readme_problems(root)
+    if manifest is None:
+        return problems  # actor.toml itself is unusable; load_manifest's problem is already listed
+    if manifest.publish_intent != "store":
+        problems.append("publish intent is not store")
+    if manifest.generic is not True:
+        problems.append("actor.toml: [publish] generic must be true (no single named target site)")
+    if manifest.target_sites:
+        problems.append("actor.toml: [publish] target_sites must be empty for a Store listing")
+    problems += _pricing_problems(root, manifest)
+    with contextlib.suppress(HarnessError):  # an unreadable contract is already reported by push-check
+        _personal_fields(_load_contract(root, manifest.contract_name), [], False, problems)
+    return problems

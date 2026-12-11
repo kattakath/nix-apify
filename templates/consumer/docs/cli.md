@@ -9,6 +9,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 |---|---|
 | `actor` | producing Actors: generate their schemas from the record contract (offline) |
 | `actor gen-schemas` | write .actor/dataset_schema.json from the record contract named in actor.toml (deterministic; --check writes nothing and exits 1 listing drifted files) |
+| `actor publish-check` | offline gate before any Store publish: everything push-check checks, plus README sections, intent store, generic with no target sites, every pay-per-event event priced, no personal-data field names; exit 2 lists the problems |
 | `actor push` | push-check, then `secret exec APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; a failed check exits 2 and never starts apify |
 | `actor push-check` | offline gate before any push: schema drift, actor.json and input schema, denylist and token-shaped strings (file:line only), draft-07 fields, tests green; exit 2 lists the problems |
 | `claude-md` | write AGENTS.md from CLAUDE.md and the profile list (offline, one source) |
@@ -54,6 +55,13 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 | Argument | Value | Default | Help |
 |---|---|---|---|
 | `--check` | flag |  | exit 1 listing files that differ; write nothing |
+| `--root` | value | `.` | the Actor's root directory (default .) |
+
+### `actor publish-check`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `--json` | flag |  | print {ok, count, problems} as JSON (at most 1 KB) on stdout |
 | `--root` | value | `.` | the Actor's root directory (default .) |
 
 ### `actor push`

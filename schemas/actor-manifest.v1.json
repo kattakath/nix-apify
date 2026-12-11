@@ -30,7 +30,11 @@
     "publish": {
       "type": "object",
       "additionalProperties": false,
-      "properties": { "intent": { "enum": ["private", "client", "store"] } }
+      "properties": {
+        "intent": { "enum": ["private", "client", "store"] },
+        "generic": { "description": "Attestation: the Actor targets no single named site. Default false.", "type": "boolean" },
+        "target_sites": { "description": "Sites the Actor is built for; a Store listing needs none. Default [].", "type": "array", "items": { "type": "string" } }
+      }
     },
     "secrets": {
       "type": "object",

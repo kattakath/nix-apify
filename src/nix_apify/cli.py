@@ -171,6 +171,16 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     )
     pc.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
     pc.add_argument("--json", action="store_true", help="print {ok, problems} as JSON on stdout")
+    pb = acs.add_parser(
+        "publish-check",
+        help="offline gate before any Store publish: everything push-check checks, plus README sections, "
+        "intent store, generic with no target sites, every pay-per-event event priced, no personal-data "
+        "field names; exit 2 lists the problems",
+    )
+    pb.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
+    pb.add_argument(
+        "--json", action="store_true", help="print {ok, count, problems} as JSON (at most 1 KB) on stdout"
+    )
     pp = acs.add_parser(
         "push",
         help="push-check, then `secret exec APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; "
@@ -563,6 +573,22 @@ def cmd_cli(args: argparse.Namespace) -> int:
     return clispec.check_or_print(clispec.render(args.parser, args.format), args.check)
 
 
+_REPORT_BYTES = 1024
+_REPORT_LINE = 120
+
+
+def _bounded_report(problems: list[str]) -> dict[str, Any]:
+    """{ok, count, problems}: the total count, then as many leading problems (each cut to 120 chars) as fit
+    in 1 KB, so the output stays small however many problems there are."""
+    report: dict[str, Any] = {"ok": not problems, "count": len(problems), "problems": []}
+    for line in problems:
+        report["problems"].append(line[:_REPORT_LINE])
+        if len(json.dumps(report).encode()) > _REPORT_BYTES:
+            report["problems"].pop()
+            break
+    return report
+
+
 def cmd_actor(args: argparse.Namespace) -> int:
     if args.actor_command == "push":
         return actor.push(args.root)
@@ -570,6 +596,14 @@ def cmd_actor(args: argparse.Namespace) -> int:
         problems = actor.push_check(args.root)
         if args.json:
             print(json.dumps({"ok": not problems, "problems": problems}))
+        else:
+            for line in problems:
+                print(line, file=sys.stderr)
+        return EXIT_USAGE if problems else EXIT_OK
+    if args.actor_command == "publish-check":
+        problems = actor.publish_check(args.root)
+        if args.json:
+            print(json.dumps(_bounded_report(problems)))
         else:
             for line in problems:
                 print(line, file=sys.stderr)
