@@ -1018,3 +1018,90 @@ def test_cli_reconcile_reports_settle_counts(consumer, ledger, stub_api, monkeyp
     assert summary["months"]["2026-12"] == pytest.approx(0.05)
     assert cli.main(["--harness", str(consumer), "ledger", "reconcile"]) == 0
     assert "checked: 1, settled: 0, still unsettled: 0" in capsys.readouterr().out
+
+
+# --- round 2: the hold misconfig refuses before paying; summaries flag an unsettled charge ---------
+def _online(monkeypatch, stub_api):
+    monkeypatch.setattr("nix_apify.runner.SETTLE_S", 0.0)
+    monkeypatch.setenv("APIFY_TOKEN", "tok-test")
+    monkeypatch.setenv("NIX_APIFY_API_BASE", stub_api.base)
+
+
+def _hold(consumer, fields):
+    consumer.write_text(
+        consumer.read_text() + f'\n[filter]\nrequire_any = {json.dumps(fields)}\nrequire_rule = "H-META"\n'
+    )
+
+
+@pytest.mark.parametrize("command", ["refresh", "plan"])
+def test_hold_field_outside_the_map_refuses_before_any_request(
+    command, consumer, harness, stub_api, monkeypatch, capsys
+):
+    _online(monkeypatch, stub_api)
+    _wire(stub_api)
+    _hold(consumer, ["weight_g", "colour"])
+    assert cli.main(["--harness", str(consumer), command, "widget-finder", "--in", "limit=10"]) == EXIT_USAGE
+    assert "colour" in capsys.readouterr().err
+    assert stub_api.requests == []
+    assert not (harness.state_root() / "ledger.jsonl").exists()
+    assert not list(harness.state_root().rglob("*.json"))  # no plan file
+
+
+def test_run_refuses_a_stored_plan_whose_hold_broke(consumer, harness, stub_api, monkeypatch, capsys):
+    _online(monkeypatch, stub_api)
+    _wire(stub_api)
+    assert cli.main(["--harness", str(consumer), "plan", "widget-finder", "--in", "limit=10", "--json"]) == 0
+    plan_hash = json.loads(capsys.readouterr().out)["plan_hash"]
+    _hold(consumer, ["colour"])
+    assert cli.main(["--harness", str(consumer), "run", "--plan-hash", plan_hash]) == EXIT_USAGE
+    assert stub_api.requests == [] and not (harness.state_root() / "ledger.jsonl").exists()
+
+
+def test_hold_inside_the_map_lets_refresh_run(consumer, stub_api, monkeypatch, capsys):
+    _online(monkeypatch, stub_api)
+    _wire(stub_api)
+    _hold(consumer, ["weight_g", "made_at"])
+    assert cli.main(["--harness", str(consumer), "refresh", "widget-finder", "--in", "limit=10"]) == 0
+
+
+def _plan_hash(consumer, capsys):
+    assert cli.main(["--harness", str(consumer), "plan", "widget-finder", "--in", "limit=10", "--json"]) == 0
+    return json.loads(capsys.readouterr().out)["plan_hash"]
+
+
+def test_summaries_flag_an_unsettled_charge(consumer, stub_api, monkeypatch, capsys):
+    _online(monkeypatch, stub_api)
+    _wire(stub_api)
+    _replies(stub_api, _charged(0, {"widget-result": 10}))
+    h = ["--harness", str(consumer)]
+    plan_hash = _plan_hash(consumer, capsys)
+    assert cli.main([*h, "run", "--plan-hash", plan_hash]) == 0
+    assert "charged_usd: unsettled (counted at cap 0.5)" in capsys.readouterr().out
+    assert cli.main([*h, "run", "--plan-hash", plan_hash, "--json"]) == 0  # the reuse reports it too
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["charged_usd"] is None and summary["unsettled"] is True
+    assert cli.main([*h, "fetch", RUN_ID]) == 0
+    assert "charged_usd: unsettled (counted at cap 0.5)" in capsys.readouterr().out
+    assert cli.main([*h, "fetch", RUN_ID, "--json"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["charged_usd"] is None and summary["unsettled"] is True
+    assert cli.main([*h, "refresh", "widget-finder", "--in", "limit=10"]) == 0
+    assert "charged: unsettled (counted at cap 0.5)" in capsys.readouterr().out
+    assert cli.main([*h, "refresh", "widget-finder", "--in", "limit=10", "--json"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["charged_usd"] is None and summary["unsettled"] is True
+
+
+def test_summaries_show_a_settled_charge(consumer, stub_api, monkeypatch, capsys):
+    _online(monkeypatch, stub_api)
+    _wire(stub_api, usage=0.02)
+    h = ["--harness", str(consumer)]
+    plan_hash = _plan_hash(consumer, capsys)
+    assert cli.main([*h, "run", "--plan-hash", plan_hash, "--json"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["charged_usd"] == pytest.approx(0.02) and summary["unsettled"] is False
+    assert cli.main([*h, "fetch", RUN_ID, "--json"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["charged_usd"] == pytest.approx(0.02) and summary["unsettled"] is False
+    assert cli.main([*h, "refresh", "widget-finder", "--in", "limit=10"]) == 0
+    assert "unsettled" not in capsys.readouterr().out

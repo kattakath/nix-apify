@@ -150,6 +150,14 @@ class Ledger:
         """The line holding the run's latest charge: its last `settled`, else its `finished`, else None."""
         return run.get("settled") or run["finished"]
 
+    def charge_status(self, run_id: str) -> tuple[float | None, bool, float]:
+        """(recorded charge, unsettled?, per-run cap) of a run in the ledger, for a summary line."""
+        run = self.runs()[run_id]
+        line = self.charge_line(run)
+        unsettled = line is None or line_unsettled(line)
+        charged = None if line is None else line["charged_usd"]
+        return charged, unsettled, float(run["started"]["cap_usd"])
+
     def cost_of(self, run: dict[str, Any]) -> float:
         """The settled charge once known, else the per-run cap the server enforces (R39)."""
         line = self.charge_line(run)

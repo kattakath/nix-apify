@@ -17,7 +17,7 @@ from nix_apify import __version__, agents_md, clispec
 from nix_apify.api import ApifyApi, api_base_from_env
 from nix_apify.config import Harness, load_harness, schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, HarnessError
-from nix_apify.filter import check_hold, preflight_filter
+from nix_apify.filter import check_hold, preflight, preflight_filter
 from nix_apify.ledger import Ledger
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
@@ -174,23 +174,44 @@ def cmd_run(args: argparse.Namespace) -> int:
     profile = load_profile(actors / f"{_slug(stored.slug)}.toml")
     lock = load_lock(actors / f"{stored.slug}.lock.json")
     plan = revalidate_plan(stored, profile, lock)
-    res = run(plan, profile, lock, harness, api, _ledger(harness), fresh=args.fresh)
+    ledger = _ledger(harness)
+    res = run(plan, profile, lock, harness, api, ledger, fresh=args.fresh)
+    charged, unsettled, shown = _charge(ledger, res.run_id)
     summary = {
         "run_id": res.run_id,
         "status": res.status,
-        "charged_usd": res.charged_usd,
+        "charged_usd": charged,
+        "unsettled": unsettled,
         "dataset_id": res.dataset_id,
         "reused": res.reused,
     }
-    return _emit(args, summary, [f"{k}: {v}" for k, v in summary.items()])
+    lines = [f"{k}: {shown if k == 'charged_usd' else v}" for k, v in summary.items() if k != "unsettled"]
+    return _emit(args, summary, lines)
+
+
+def _charge(ledger: Ledger, run_id: str) -> tuple[float | None, bool, str]:
+    """(charged_usd for --json, unsettled, the text shown). An unsettled charge is never shown as a
+    figure: it is null in --json and counts at the per-run cap until `ledger reconcile` settles it."""
+    charged, unsettled, cap = ledger.charge_status(run_id)
+    if unsettled:
+        return None, True, f"unsettled (counted at cap {cap:g})"
+    return charged, False, str(charged)
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     api = _api(harness)
-    res = fetch(args.run_id, harness, api, _ledger(harness))
-    summary = {"run_id": res.run_id, "count": res.count, "path": str(res.path)}
-    return _emit(args, summary, [f"fetched: {res.count}", f"raw: {res.path}"])
+    ledger = _ledger(harness)
+    res = fetch(args.run_id, harness, api, ledger)
+    charged, unsettled, shown = _charge(ledger, res.run_id)
+    summary = {
+        "run_id": res.run_id,
+        "count": res.count,
+        "path": str(res.path),
+        "charged_usd": charged,
+        "unsettled": unsettled,
+    }
+    return _emit(args, summary, [f"fetched: {res.count}", f"raw: {res.path}", f"charged_usd: {shown}"])
 
 
 def cmd_refresh(args: argparse.Namespace) -> int:
@@ -198,13 +219,16 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     knobs = _knobs(args.knobs)
     slug = _slug(args.slug)
     api = _api(harness)
-    out = refresh(slug, knobs, harness, args.harness, api, _ledger(harness), fresh=args.fresh)
+    ledger = _ledger(harness)
+    out = refresh(slug, knobs, harness, args.harness, api, ledger, fresh=args.fresh)
     n = out.normalized
+    charged, unsettled, shown = _charge(ledger, out.run.run_id)
     summary = {
         "slug": slug,
         "run_id": out.run.run_id,
         "reused": out.run.reused,
-        "charged_usd": out.run.charged_usd,
+        "charged_usd": charged,
+        "unsettled": unsettled,
         "projected_usd": out.plan.projected_usd,
         "fetched": out.fetched.count,
         "kept": n.kept,
@@ -214,8 +238,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     }
     lines = [
         f"run: {out.run.run_id}" + (" (reused, no charge)" if out.run.reused else ""),
-        f"charged: {out.run.charged_usd if out.run.charged_usd is not None else 'unknown'} "
-        f"(projected ${out.plan.projected_usd:.5f})",
+        f"charged: {shown} (projected ${out.plan.projected_usd:.5f})",
         f"fetched: {out.fetched.count}",
         f"kept: {n.kept}",
         *[f"rejected {reason}: {c}" for reason, c in sorted(n.rejected.items())],
@@ -289,12 +312,12 @@ def cmd_spend(args: argparse.Namespace) -> int:
 
 def cmd_plan(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
-    preflight_filter(harness)  # a plan is a promise to run: not one for a filter that cannot load
     _slug(args.slug)
     knobs = _knobs(args.knobs)
     state = harness.state_root()
     actors = args.harness.parent / "actors"
     profile = load_profile(actors / f"{args.slug}.toml")
+    preflight(harness, profile)  # a plan is a promise to run: not for a filter or hold that cannot work
     lock = load_lock(actors / f"{args.slug}.lock.json")
     plan = make_plan(profile, lock, knobs, harness.knobs)
     path = write_plan(state, plan)

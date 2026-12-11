@@ -72,6 +72,15 @@ def held(record: dict, harness: Any) -> bool:
     return bool(harness.require_any) and all(_empty(record.get(f)) for f in harness.require_any)
 
 
+def preflight(harness: Any, profile: Any) -> Callable[[dict], FilterDecision] | None:
+    """The ONE preflight for a profile under this harness: the filter loads (exit 7) and every
+    `require_any` field is a [map] key (exit 2). `plan`, `run`, `refresh` and `normalize` call it before
+    any request, ledger line, plan file or output."""
+    flt = preflight_filter(harness)
+    check_hold(profile, harness)
+    return flt
+
+
 def preflight_filter(harness: Any) -> Callable[[dict], FilterDecision] | None:
     """Load the harness's configured filter (None when there is none). `plan`, `run` and `refresh` call
     this before any network request, ledger line or plan file, so a filter that cannot load costs nothing.
