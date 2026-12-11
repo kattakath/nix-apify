@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from nix_apify import __version__, agents_md, clispec
 from nix_apify.api import ApifyApi, api_base_from_env
@@ -22,6 +23,7 @@ from nix_apify.profile_add import check as profile_check
 from nix_apify.runner import fetch, reconcile, refresh, resolve_intent, revalidate_plan, run, utc_now
 
 DEFAULT_PROG = "nix-apify"
+JSON_MONTHS = 12  # `ledger --json` shows the last 12 months; the text output shows all
 
 
 def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
@@ -214,7 +216,8 @@ def cmd_ledger(args: argparse.Namespace) -> int:
     open_runs = len(ledger.open_runs())
     intents = [i["intent_id"] for i in ledger.open_intents()]
     summary = {
-        "months": months,
+        "months": dict(list(months.items())[-JSON_MONTHS:]),  # --json stays <= 1 KB (T6 M8)
+        "months_total": len(months),
         "open_runs": open_runs,
         "open_intents": len(intents),
         "monthly_cap_usd": harness.monthly_usd,
@@ -233,7 +236,11 @@ def cmd_spend(args: argparse.Namespace) -> int:
     if len(month) != 7 or month[4] != "-" or not (month[:4] + month[5:]).isdigit():
         raise HarnessError(EXIT_USAGE, "--month expects YYYY-MM")
     slugs = {k: round(v, 5) for k, v in sorted(_ledger(harness).spend(month).items())}
-    summary = {"month": month, "slugs": slugs}
+    # --json: the dearest slugs that fit the 1 KB budget; the rest summed outside the map, since
+    # `other` is itself a legal slug (T6 M8)
+    shown = _small(dict(sorted(slugs.items(), key=lambda kv: (-kv[1], kv[0]))))
+    other = round(sum(v for k, v in slugs.items() if k not in shown), 5)
+    summary = {"month": month, "slugs": shown, "slugs_total": len(slugs), "other_usd": other}
     return _emit(args, summary, [f"{k}: ${v:.5f}" for k, v in slugs.items()] or [f"{month}: no spend"])
 
 
@@ -284,7 +291,7 @@ def cmd_normalize(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _small(results: dict[str, str]) -> dict[str, str]:
+def _small(results: dict[str, Any]) -> dict[str, Any]:
     """A prefix of results whose JSON stays well under the 1 KB --json budget."""
     shown: dict[str, str] = {}
     for k, v in results.items():

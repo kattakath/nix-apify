@@ -711,6 +711,34 @@ def test_live_minimal_at_cap_passes(plan, profile, lock, harness, api, ledger, s
     assert len(stub_api.calls("POST", POST)) == 1
 
 
+def test_ledger_and_spend_json_stay_under_1kb(consumer, harness, ledger, capsys):
+    # T6 M8: 30 months, 40 max-length slugs; --json stays <= 1 KB and the shown parts add up
+    lines = []
+    for m in range(30):
+        year, month = 2024 + m // 12, m % 12 + 1
+        for s in range(40):
+            slug = f"s{s:02d}" + "x" * 61  # 64 characters, the slug maximum
+            rid = f"r{m:02d}{s:02d}"
+            when = f"{year}-{month:02d}-02T00:00:00Z"
+            lines.append(json.dumps({**_started(rid, ts=when), "slug": slug}))
+            lines.append(json.dumps(_finished(rid, charged=0.01 * (s + 1), ts=when)))
+    ledger.path.write_text("\n".join(lines) + "\n")
+    assert cli.main(["--harness", str(consumer), "ledger", "--json"]) == 0
+    out = capsys.readouterr().out
+    summary = json.loads(out)
+    assert len(out.encode()) <= 1024
+    assert len(summary["months"]) == 12 and summary["months_total"] == 30
+    assert max(summary["months"]) == "2026-06"  # the LAST 12 months are shown
+    assert cli.main(["--harness", str(consumer), "spend", "--month", "2026-06", "--json"]) == 0
+    out = capsys.readouterr().out
+    spend = json.loads(out)
+    assert len(out.encode()) <= 1024
+    assert spend["slugs_total"] == 40 and len(spend["slugs"]) < 40
+    assert "s39" + "x" * 61 in spend["slugs"]  # the dearest slug is shown first
+    total = sum(0.01 * (s + 1) for s in range(40))
+    assert sum(spend["slugs"].values()) + spend["other_usd"] == pytest.approx(total)
+
+
 def _paid_query(stub_api, lock):
     posts = stub_api.calls("POST", POST)
     assert len(posts) == 1
