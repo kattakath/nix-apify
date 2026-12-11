@@ -9,10 +9,11 @@ import math
 import os
 import tempfile
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from nix_apify.profile import Lock, Profile, load_lock, load_profile
 
 DEFAULT_DEADLINE_S = 3600
 POLL_PAUSE_S = 2.0
+SETTLE_S = 10.0  # Apify advises re-reading cost figures ~10 s after a run ends
 START_EVENTS = ("apify-actor-start", "actor-start")
 
 
@@ -121,7 +123,11 @@ def check_live_prices(api: ApifyApi, profile: Profile, lock: Lock, now: datetime
     for name in START_EVENTS:
         if name in live:
             memory = (actor.get("defaultRunOptions") or {}).get("memoryMbytes") or 1024
-            fee = price(name) * max(1, math.ceil(Decimal(str(memory)) / 1024))
+            try:
+                gigabytes = math.ceil(Decimal(str(memory)) / 1024)
+            except (InvalidOperation, ValueError):
+                raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live default memory is unreadable") from None
+            fee = price(name) * max(1, gigabytes)
             if fee > Decimal(str(lock.start_fee_usd)):
                 raise HarnessError(EXIT_DRIFT, f"{profile.slug}: actor start fee rose since the lock")
             break
@@ -146,6 +152,27 @@ def _finished_entry(run: dict[str, Any], run_id: str, now: datetime) -> dict[str
     }
 
 
+def _settled(
+    api: ApifyApi,
+    run_id: str,
+    first: dict[str, Any],
+    sleep: Callable[[float], None],
+    settle_s: float | None,
+) -> dict[str, Any]:
+    """Re-read a terminal run once after the settle delay: its first usage figure may be preliminary."""
+    sleep(SETTLE_S if settle_s is None else settle_s)
+    again = api.get_run(run_id, wait_s=0)
+    return again if again.get("status") in TERMINAL else first
+
+
+def _unknown(intent_id: str, why: str) -> HarnessError:
+    return HarnessError(
+        EXIT_FAILURE,
+        f"{why}: outcome unknown, check the Apify console; intent {intent_id} stays counted "
+        f"until `ledger resolve {intent_id} --run-id R` or `--no-run`",
+    )
+
+
 def run(
     plan: Plan,
     profile: Profile,
@@ -159,13 +186,21 @@ def run(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     deadline_s: float = DEFAULT_DEADLINE_S,
+    settle_s: float | None = None,
 ) -> RunResult:
-    if not fresh:  # R27: a free reuse is never refused by a full month
-        hit = ledger.find_succeeded(plan.plan_hash)
+    def reuse() -> RunResult | None:
+        hit = None if fresh else ledger.find_succeeded(plan.plan_hash)
         if hit:
             return RunResult(hit["run_id"], hit["dataset_id"], "SUCCEEDED", hit["charged_usd"], reused=True)
+        return None
 
-    with ledger.locked():  # R26: check -> start -> `started` is one critical section
+    # R27: a free reuse is never refused by a full month
+    if (hit := reuse()) is not None:
+        return hit
+
+    with ledger.locked():  # R26: check -> intent -> start -> `started` is one critical section
+        if (hit := reuse()) is not None:  # a concurrent run of this plan may have landed meanwhile
+            return hit
         mtd = ledger.month_to_date(now())
         if mtd + plan.projected_usd > harness.monthly_usd:
             raise HarnessError(
@@ -174,22 +209,45 @@ def run(
                 f"(spent/committed ${mtd:.5f} + projected ${plan.projected_usd:.5f})",
             )
         check_live_prices(api, profile, lock, now())
-        started = api.start_run(
-            lock.actor_id, plan.input, build=lock.build_number, max_total_charge_usd=plan.cap_usd
-        )
-        run_id = validate_run_id(str(started.get("id", "")))
-        ledger.append(
+        intent_id = uuid.uuid4().hex
+        ledger.append(  # write-ahead: a lost response or a crash still counts the run (R30)
             {
-                "event": "started",
+                "event": "starting",
                 "ts": _ts(now()),
+                "intent_id": intent_id,
                 "slug": plan.slug,
                 "plan_hash": plan.plan_hash,
-                "run_id": run_id,
                 "build": lock.build_number,
                 "projected_usd": plan.projected_usd,
                 "cap_usd": plan.cap_usd,
             }
         )
+        try:
+            started = api.start_run(
+                lock.actor_id, plan.input, build=lock.build_number, max_total_charge_usd=plan.cap_usd
+            )
+        except HarnessError as err:
+            if err.unprocessed:  # provably rejected before any run existed
+                ledger.append({"event": "cancelled", "ts": _ts(now()), "intent_id": intent_id})
+                raise
+            raise _unknown(intent_id, err.msg) from None
+        try:
+            run_id = validate_run_id(str(started.get("id", "")))
+            ledger.append(
+                {
+                    "event": "started",
+                    "ts": _ts(now()),
+                    "intent_id": intent_id,
+                    "slug": plan.slug,
+                    "plan_hash": plan.plan_hash,
+                    "run_id": run_id,
+                    "build": lock.build_number,
+                    "projected_usd": plan.projected_usd,
+                    "cap_usd": plan.cap_usd,
+                }
+            )
+        except HarnessError:
+            raise _unknown(intent_id, "the start response was unusable or could not be recorded") from None
 
     deadline = clock() + deadline_s
     while True:
@@ -202,6 +260,7 @@ def run(
             )
         sleep(POLL_PAUSE_S)
 
+    current = _settled(api, run_id, current, sleep, settle_s)
     entry = _finished_entry(current, run_id, now())
     ledger.close(entry)
     result = RunResult(run_id, entry["dataset_id"], entry["status"], entry["charged_usd"])
@@ -210,31 +269,97 @@ def run(
     return result
 
 
-def reconcile(ledger: Ledger, api: ApifyApi, *, now: Callable[[], datetime] = utc_now) -> list[str]:
+def reconcile(
+    ledger: Ledger,
+    api: ApifyApi,
+    *,
+    now: Callable[[], datetime] = utc_now,
+    sleep: Callable[[float], None] = time.sleep,
+    settle_s: float | None = None,
+) -> list[str]:
     """Append `finished` lines for open runs that are terminal by now. Returns the run ids closed."""
     closed: list[str] = []
     for started in ledger.open_runs():
         run_id = started["run_id"]
         current = api.get_run(run_id, wait_s=0)
-        if current.get("status") in TERMINAL and ledger.close(_finished_entry(current, run_id, now())):
+        if current.get("status") not in TERMINAL:
+            continue
+        current = _settled(api, run_id, current, sleep, settle_s)
+        if ledger.close(_finished_entry(current, run_id, now())):
             closed.append(run_id)
     return closed
 
 
+def resolve_intent(
+    ledger: Ledger,
+    api: ApifyApi | None,
+    intent_id: str,
+    *,
+    run_id: str | None,
+    now: Callable[[], datetime] = utc_now,
+) -> None:
+    """Operator resolution of a dangling intent: the console showed a run (`run_id`) or none."""
+    if run_id is not None:
+        validate_run_id(run_id)
+        if api is None:
+            raise HarnessError(EXIT_USAGE, "resolving with a run id needs the API")
+        api.get_run(run_id, wait_s=0)  # the run must exist; a typo exits 1 here
+    with ledger.locked():
+        _runs, intents = ledger._index()
+        intent = intents.get(intent_id)
+        if intent is None or intent["resolved"]:
+            raise HarnessError(EXIT_USAGE, f"intent {intent_id} is not open")
+        start = intent["starting"]
+        if run_id is None:
+            ledger.append({"event": "cancelled", "ts": _ts(now()), "intent_id": intent_id})
+            return
+        if run_id in _runs:
+            raise HarnessError(EXIT_USAGE, f"run {run_id} is already in the ledger")
+        ledger.append(
+            {
+                "event": "started",
+                "ts": start["ts"],  # stays in the intent's month
+                "intent_id": intent_id,
+                "slug": start["slug"],
+                "plan_hash": start["plan_hash"],
+                "run_id": run_id,
+                "build": start["build"],
+                "projected_usd": start["projected_usd"],
+                "cap_usd": start["cap_usd"],
+            }
+        )
+
+
 # --- fetch -----------------------------------------------------------------------------------
-def fetch(run_id: str, harness: Harness, api: ApifyApi, ledger: Ledger) -> FetchResult:
+def fetch(
+    run_id: str,
+    harness: Harness,
+    api: ApifyApi,
+    ledger: Ledger,
+    *,
+    now: Callable[[], datetime] = utc_now,
+    sleep: Callable[[float], None] = time.sleep,
+    settle_s: float | None = None,
+) -> FetchResult:
     validate_run_id(run_id)
     entry = ledger.runs().get(run_id)
     if entry is None:
         raise HarnessError(EXIT_USAGE, f"run {run_id} is not in the ledger")
     slug = entry["started"]["slug"]
     fin = entry["finished"]
-    dataset_id = fin["dataset_id"] if fin else None
-    if not dataset_id:
+    if fin is None:  # open line: only a terminal run may be downloaded, and it gets closed first
         current = api.get_run(run_id, wait_s=0)
-        dataset_id = current.get("defaultDatasetId")
-        if not isinstance(dataset_id, str) or not dataset_id:
-            raise HarnessError(EXIT_FAILURE, f"run {run_id} has no dataset yet")
+        status = current.get("status")
+        if status not in TERMINAL:
+            raise HarnessError(EXIT_FAILURE, f"run {run_id} is still {status}; fetch it when it has ended")
+        current = _settled(api, run_id, current, sleep, settle_s)
+        fin = _finished_entry(current, run_id, now())
+        ledger.close(fin)
+    if fin["status"] != "SUCCEEDED":
+        raise HarnessError(EXIT_UPSTREAM, f"run {run_id} ended {fin['status']}; nothing to fetch")
+    dataset_id = fin["dataset_id"]
+    if not dataset_id:
+        raise HarnessError(EXIT_FAILURE, f"run {run_id} has no dataset")
     out_dir = harness.data_root() / "raw" / slug
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{run_id}.jsonl"
@@ -243,7 +368,10 @@ def fetch(run_id: str, harness: Harness, api: ApifyApi, ledger: Ledger) -> Fetch
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             for item in api.iter_dataset_items(dataset_id):
-                f.write(json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n")
+                try:
+                    f.write(json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n")
+                except ValueError:
+                    raise HarnessError(EXIT_FAILURE, f"dataset item {count} is not strict JSON") from None
                 count += 1
             f.flush()
             os.fsync(f.fileno())

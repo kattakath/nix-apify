@@ -82,20 +82,45 @@ class Ledger:
                 out.append(entry)
         return out
 
-    def runs(self) -> dict[str, dict[str, Any]]:
-        """run_id -> {"started": entry, "finished": entry | None}; first `finished` wins."""
+    def _index(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        """(runs, intents). run: {"started", "finished"|None}; intent: {"starting", "resolved"}.
+
+        First `finished` wins; a started/cancelled line that names no known intent is corruption."""
         runs: dict[str, dict[str, Any]] = {}
+        intents: dict[str, dict[str, Any]] = {}
         for n, e in enumerate(self.entries(), 1):
-            rid = e["run_id"]
-            if e["event"] == "started":
+            kind = e["event"]
+            if kind == "starting":
+                if e["intent_id"] in intents:
+                    raise HarnessError(EXIT_FAILURE, f"ledger line {n}: duplicate intent")
+                intents[e["intent_id"]] = {"starting": e, "resolved": False}
+            elif kind == "cancelled":
+                if e["intent_id"] not in intents:
+                    raise HarnessError(EXIT_FAILURE, f"ledger line {n}: cancelled without a starting line")
+                intents[e["intent_id"]]["resolved"] = True
+            elif kind == "started":
+                rid = e["run_id"]
                 if rid in runs:
                     raise HarnessError(EXIT_FAILURE, f"ledger line {n}: duplicate started for a run")
+                if "intent_id" in e:
+                    if e["intent_id"] not in intents:
+                        raise HarnessError(EXIT_FAILURE, f"ledger line {n}: started names an unknown intent")
+                    intents[e["intent_id"]]["resolved"] = True
                 runs[rid] = {"started": e, "finished": None}
-            elif rid not in runs:
-                raise HarnessError(EXIT_FAILURE, f"ledger line {n}: finished without a started line")
-            elif runs[rid]["finished"] is None:
-                runs[rid]["finished"] = e
-        return runs
+            else:
+                rid = e["run_id"]
+                if rid not in runs:
+                    raise HarnessError(EXIT_FAILURE, f"ledger line {n}: finished without a started line")
+                if runs[rid]["finished"] is None:
+                    runs[rid]["finished"] = e
+        return runs, intents
+
+    def runs(self) -> dict[str, dict[str, Any]]:
+        return self._index()[0]
+
+    def open_intents(self) -> list[dict[str, Any]]:
+        """Intents with neither a `started` nor a `cancelled` line: a run may exist; counted at projected."""
+        return [i["starting"] for i in self._index()[1].values() if not i["resolved"]]
 
     def cost_of(self, run: dict[str, Any]) -> float:
         fin = run["finished"]
@@ -103,23 +128,32 @@ class Ledger:
             return float(fin["charged_usd"])
         return float(run["started"]["projected_usd"])
 
+    def _costs(self) -> list[tuple[str, str, float]]:
+        """(ts, slug, usd) for every run and every dangling intent."""
+        runs, intents = self._index()
+        out = [(r["started"]["ts"], r["started"]["slug"], self.cost_of(r)) for r in runs.values()]
+        out += [
+            (i["starting"]["ts"], i["starting"]["slug"], float(i["starting"]["projected_usd"]))
+            for i in intents.values()
+            if not i["resolved"]
+        ]
+        return out
+
     def month_to_date(self, now: datetime) -> float:
         month = now.strftime("%Y-%m")
-        return sum(self.cost_of(r) for r in self.runs().values() if r["started"]["ts"].startswith(month))
+        return sum(usd for ts, _slug, usd in self._costs() if ts.startswith(month))
 
     def months(self) -> dict[str, float]:
         totals: dict[str, float] = {}
-        for r in self.runs().values():
-            m = r["started"]["ts"][:7]
-            totals[m] = totals.get(m, 0.0) + self.cost_of(r)
+        for ts, _slug, usd in self._costs():
+            totals[ts[:7]] = totals.get(ts[:7], 0.0) + usd
         return totals
 
     def spend(self, month: str) -> dict[str, float]:
         totals: dict[str, float] = {}
-        for r in self.runs().values():
-            if r["started"]["ts"].startswith(month):
-                slug = r["started"]["slug"]
-                totals[slug] = totals.get(slug, 0.0) + self.cost_of(r)
+        for ts, slug, usd in self._costs():
+            if ts.startswith(month):
+                totals[slug] = totals.get(slug, 0.0) + usd
         return totals
 
     def open_runs(self) -> list[dict[str, Any]]:

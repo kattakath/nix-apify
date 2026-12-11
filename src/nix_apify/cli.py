@@ -17,7 +17,7 @@ from nix_apify.ledger import Ledger
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile
-from nix_apify.runner import fetch, reconcile, refresh, revalidate_plan, run, utc_now
+from nix_apify.runner import fetch, reconcile, refresh, resolve_intent, revalidate_plan, run, utc_now
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -53,7 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
     lg = sub.add_parser(
         "ledger", help="per-month totals and open runs; `reconcile` closes finished open runs"
     )
-    lg.add_argument("action", nargs="?", choices=["reconcile"])
+    lg.add_argument("action", nargs="?", choices=["reconcile", "resolve"])
+    lg.add_argument("intent_id", nargs="?", help="with `resolve`: the open intent to resolve")
+    grp = lg.add_mutually_exclusive_group()
+    grp.add_argument("--run-id", help="resolve: the run the console shows for this intent")
+    grp.add_argument("--no-run", action="store_true", help="resolve: the console shows no such run")
     lg.add_argument("--json", action="store_true")
     sp = sub.add_parser("spend", help="$ per profile for a month")
     sp.add_argument("--month", metavar="YYYY-MM")
@@ -160,12 +164,26 @@ def cmd_ledger(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     ledger = _ledger(harness)
     closed: list[str] = []
+    if args.action == "resolve":
+        if not args.intent_id or (args.run_id is None) == (not args.no_run):
+            raise HarnessError(
+                EXIT_USAGE, "resolve needs an intent id and exactly one of --run-id / --no-run"
+            )
+        api = _api(harness) if args.run_id else None
+        resolve_intent(ledger, api, args.intent_id, run_id=args.run_id)
     if args.action == "reconcile":
         closed = reconcile(ledger, _api(harness))
     months = {m: round(v, 5) for m, v in sorted(ledger.months().items())}
     open_runs = len(ledger.open_runs())
-    summary = {"months": months, "open_runs": open_runs, "monthly_cap_usd": harness.monthly_usd}
+    intents = [i["intent_id"] for i in ledger.open_intents()]
+    summary = {
+        "months": months,
+        "open_runs": open_runs,
+        "open_intents": len(intents),
+        "monthly_cap_usd": harness.monthly_usd,
+    }
     lines = [f"{m}: ${v:.5f}" for m, v in months.items()] + [f"open runs: {open_runs}"]
+    lines += [f"open intent (outcome unknown): {i}" for i in intents[:10]]
     if args.action == "reconcile":
         summary["closed"] = len(closed)
         lines.append(f"closed: {len(closed)}")

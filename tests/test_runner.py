@@ -1,6 +1,6 @@
 import dataclasses
-import fcntl
 import json
+import os
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,7 +21,7 @@ from nix_apify.errors import (
 from nix_apify.ledger import Ledger
 from nix_apify.plan import make_plan
 from nix_apify.profile import load_lock, load_profile
-from nix_apify.runner import fetch, revalidate_plan, run
+from nix_apify.runner import fetch, reconcile, resolve_intent, revalidate_plan, run
 
 FIX = Path(__file__).parent / "fixtures" / "profiles"
 KNOBS = ["query", "limit", "urls"]
@@ -189,7 +189,8 @@ def test_failed_run_exit_6_ledgered(plan, profile, lock, harness, api, ledger, s
         _go(plan, profile, lock, harness, api, ledger)
     assert e.value.code == EXIT_UPSTREAM
     lines = [json.loads(x) for x in ledger.path.read_text().splitlines()]
-    assert [x["event"] for x in lines] == ["started", "finished"]
+    assert [x["event"] for x in lines] == ["starting", "started", "finished"]
+    lines = lines[1:]
     assert lines[1]["status"] == "FAILED" and lines[1]["charged_usd"] == 0.01
     assert ledger.find_succeeded(plan.plan_hash) is None
 
@@ -209,6 +210,7 @@ def consumer(tmp_path, example_harness, harness):
 
 
 def test_stdout_has_no_rows(consumer, stub_api, monkeypatch, capsys):
+    monkeypatch.setattr("nix_apify.runner.SETTLE_S", 0.0)
     _wire(stub_api, rows=[{"id": ROW_ID, "title": TITLE, "weightGrams": "7"}])
     monkeypatch.setenv("APIFY_TOKEN", "tok-test")
     monkeypatch.setenv("NIX_APIFY_API_BASE", stub_api.base)
@@ -220,7 +222,7 @@ def test_stdout_has_no_rows(consumer, stub_api, monkeypatch, capsys):
     assert TITLE not in out.out and TITLE not in out.err
     assert ROW_ID not in out.out
     assert "kept" in out.out
-    raw = list((Path(__import__("os").environ["EXAMPLE_DATA"]) / "raw" / "widget-finder").glob("*.jsonl"))
+    raw = list((Path(os.environ["EXAMPLE_DATA"]) / "raw" / "widget-finder").glob("*.jsonl"))
     assert len(raw) == 1 and TITLE in raw[0].read_text()
     # --json summary stays small and also carries no rows
     code = cli.main(
@@ -273,16 +275,14 @@ def test_deadline_leaves_open_line_then_reconcile_closes(plan, profile, lock, ha
     with pytest.raises(HarnessError) as e:
         _go(plan, profile, lock, harness, api, ledger, deadline_s=3600, clock=lambda: float(next(ticks)))
     assert e.value.code == EXIT_FAILURE and "reconcile" in e.value.msg
-    assert [x["event"] for x in ledger.entries()] == ["started"]
+    assert [x["event"] for x in ledger.entries()] == ["starting", "started"]
     assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)
     stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.02))
     api.get_run(RUN_ID, wait_s=0)  # the stub serves the queued RUNNING reply once more first
-    from nix_apify.runner import reconcile
-
-    closed = reconcile(ledger, api, now=lambda: NOW)
+    closed = reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None)
     assert closed == [RUN_ID]
     assert ledger.month_to_date(NOW) == pytest.approx(0.02)
-    assert reconcile(ledger, api, now=lambda: NOW) == []
+    assert reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None) == []
 
 
 def test_concurrent_cap_lock_blocks_second_locker(ledger):
@@ -292,7 +292,6 @@ def test_concurrent_cap_lock_blocks_second_locker(ledger):
             pass
     with Ledger(ledger.path).locked(blocking=False):
         pass
-    assert fcntl  # flock is the mechanism
 
 
 def test_corrupt_line_exit_1_names_line(ledger):
@@ -349,3 +348,151 @@ def test_ledger_and_spend_cli(consumer, harness, ledger, capsys):
     assert cli.main(["--harness", str(consumer), "spend", "--month", "2026-12", "--json"]) == 0
     spend = json.loads(capsys.readouterr().out)
     assert spend["slugs"]["widget-finder"] == pytest.approx(0.35)
+
+
+# --- fix round 1 ---------------------------------------------------------------------------
+POST = "/acts/AbCdEfGh12345678/runs"
+
+
+def _intents(ledger):
+    return [e for e in ledger.entries() if e["event"] == "starting"]
+
+
+def _post_fails(stub, status, body):
+    stub.register("GET", "/acts/example~widget-finder", _live_actor())
+    stub.register("POST", POST, body, status=status)
+
+
+def test_post_503_leaves_intent_open_and_counted(plan, profile, lock, harness, api, ledger, stub_api):
+    _post_fails(stub_api, 503, {"error": {"type": "server-error", "message": "x"}})
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_FAILURE and "console" in e.value.msg
+    assert len(_intents(ledger)) == 1 and [x["event"] for x in ledger.entries()] == ["starting"]
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)
+    assert len(ledger.open_intents()) == 1
+
+
+def test_post_400_cancels_intent(plan, profile, lock, harness, api, ledger, stub_api):
+    _post_fails(stub_api, 400, {"error": {"type": "invalid-input", "message": "x"}})
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_FAILURE
+    assert [x["event"] for x in ledger.entries()] == ["starting", "cancelled"]
+    assert ledger.month_to_date(NOW) == 0 and not ledger.open_intents()
+
+
+@pytest.mark.parametrize("body", [{"nodata": 1}, {"data": {"id": "../x", "status": "READY"}}, {"data": {}}])
+def test_malformed_201_leaves_intent_open(body, plan, profile, lock, harness, api, ledger, stub_api):
+    _post_fails(stub_api, 201, body)
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_FAILURE and "console" in e.value.msg
+    assert [x["event"] for x in ledger.entries()] == ["starting"]
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)
+
+
+def test_resolve_run_id_then_reconcile_closes_with_actual(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _post_fails(stub_api, 503, {"error": {"type": "server-error", "message": "x"}})
+    with pytest.raises(HarnessError):
+        _go(plan, profile, lock, harness, api, ledger)
+    intent = _intents(ledger)[0]["intent_id"]
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.03))
+    resolve_intent(ledger, api, intent, run_id=RUN_ID, now=lambda: NOW)
+    assert not ledger.open_intents() and len(ledger.open_runs()) == 1
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.projected_usd)  # not double counted
+    assert reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None) == [RUN_ID]
+    assert ledger.month_to_date(NOW) == pytest.approx(0.03)
+    with pytest.raises(HarnessError) as e:  # already resolved
+        resolve_intent(ledger, api, intent, run_id=None, now=lambda: NOW)
+    assert e.value.code == EXIT_USAGE
+
+
+def test_resolve_no_run_cancels(plan, profile, lock, harness, api, ledger, stub_api):
+    _post_fails(stub_api, 503, {"error": {"type": "server-error", "message": "x"}})
+    with pytest.raises(HarnessError):
+        _go(plan, profile, lock, harness, api, ledger)
+    resolve_intent(ledger, api, _intents(ledger)[0]["intent_id"], run_id=None, now=lambda: NOW)
+    assert ledger.month_to_date(NOW) == 0
+
+
+def test_resolve_cli_flags(consumer, ledger, capsys):
+    assert cli.main(["--harness", str(consumer), "ledger", "resolve", "0" * 32]) == EXIT_USAGE
+    assert (
+        cli.main(["--harness", str(consumer), "ledger", "resolve", "0" * 32, "--no-run"]) == EXIT_USAGE
+    )  # unknown
+
+
+def test_finished_charge_is_the_settled_reread(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api, usage=0.01)
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.02))
+    slept = []
+    res = _go(plan, profile, lock, harness, api, ledger, sleep=slept.append, settle_s=10)
+    assert res.charged_usd == pytest.approx(0.02) and 10 in slept
+    assert ledger.month_to_date(NOW) == pytest.approx(0.02)
+
+
+def _open_run(ledger, plan):
+    ledger.append(_started(RUN_ID, plan_hash=plan.plan_hash, projected=0.17, ts="2026-12-05T00:00:00Z"))
+
+
+def test_fetch_refuses_running_run(plan, harness, api, ledger, stub_api):
+    _open_run(ledger, plan)
+    _wire(stub_api, status="RUNNING", usage=None)
+    with pytest.raises(HarnessError) as e:
+        fetch(RUN_ID, harness, api, ledger, sleep=lambda s: None)
+    assert e.value.code == EXIT_FAILURE and "RUNNING" in e.value.msg
+    assert not (harness.data_root() / "raw").exists()
+    assert not stub_api.calls("GET", f"/datasets/{DATASET}/items")
+
+
+def test_fetch_closes_open_line_on_terminal(plan, harness, api, ledger, stub_api):
+    _open_run(ledger, plan)
+    _wire(stub_api, usage=0.04)
+    out = fetch(RUN_ID, harness, api, ledger, sleep=lambda s: None, now=lambda: NOW)
+    assert out.count == 1 and not ledger.open_runs()
+    assert ledger.month_to_date(NOW) == pytest.approx(0.04)
+
+
+def test_fetch_failed_open_run_closes_then_exit_6(plan, harness, api, ledger, stub_api):
+    _open_run(ledger, plan)
+    _wire(stub_api, status="FAILED", usage=0.02)
+    with pytest.raises(HarnessError) as e:
+        fetch(RUN_ID, harness, api, ledger, sleep=lambda s: None, now=lambda: NOW)
+    assert e.value.code == EXIT_UPSTREAM and not ledger.open_runs()
+    assert not (harness.data_root() / "raw").exists()
+
+
+def test_reuse_rechecked_inside_the_lock(plan, profile, lock, harness, api, ledger, stub_api):
+    ledger.append(_started("r1", plan_hash=plan.plan_hash))
+    ledger.append(_finished("r1", ds="ds-r1"))
+    real, calls = ledger.find_succeeded, []
+
+    def racy(plan_hash):  # a concurrent run lands between the free check and the lock
+        calls.append(1)
+        return None if len(calls) == 1 else real(plan_hash)
+
+    ledger.find_succeeded = racy
+    res = _go(plan, profile, lock, harness, api, ledger)
+    assert res.reused and len(calls) == 2 and not stub_api.requests
+
+
+def test_nan_item_is_a_handled_failure(plan, profile, lock, harness, api, ledger, stub_api):
+    _open_run(ledger, plan)
+    _wire(stub_api, rows=[{"id": "a", "v": float("nan")}])
+    with pytest.raises(HarnessError) as e:
+        fetch(RUN_ID, harness, api, ledger, sleep=lambda s: None, now=lambda: NOW)
+    assert e.value.code == EXIT_FAILURE
+    raw = harness.data_root() / "raw" / "widget-finder"
+    assert not list(raw.glob("*"))
+
+
+def test_unreadable_live_memory_exit_5(plan, profile, lock, harness, api, ledger, stub_api):
+    live = _live_actor()
+    live["data"]["defaultRunOptions"]["memoryMbytes"] = "lots"
+    _wire(stub_api, live=live)
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_DRIFT and not stub_api.calls("POST", POST)

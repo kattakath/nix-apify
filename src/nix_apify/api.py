@@ -121,7 +121,9 @@ class ApifyApi:
                 msg = _http_message(status, payload)
                 if status >= 500 and not safe:
                     msg += _UNKNOWN
-                raise HarnessError(EXIT_FAILURE, msg) from None
+                # a 4xx (bar 408/429) was rejected before any run could start
+                rejected = 400 <= status < 500 and status not in (408, 429)
+                raise HarnessError(EXIT_FAILURE, msg, unprocessed=rejected) from None
             except (urllib.error.URLError, http.client.HTTPException, ValueError, OSError) as err:
                 reason = getattr(err, "reason", err)
                 refused = isinstance(reason, ConnectionRefusedError)
@@ -129,7 +131,9 @@ class ApifyApi:
                     self._sleep(0.5 * 2**attempt)
                     continue
                 msg = f"Apify API unreachable ({type(reason).__name__})"
-                raise HarnessError(EXIT_FAILURE, msg + ("" if safe or refused else _UNKNOWN)) from None
+                raise HarnessError(
+                    EXIT_FAILURE, msg + ("" if safe or refused else _UNKNOWN), unprocessed=refused
+                ) from None
         try:
             return json.loads(raw) if raw else None
         except ValueError:

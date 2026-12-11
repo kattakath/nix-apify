@@ -13,7 +13,8 @@ EXIT_FILTER = 7  # record filter failed closed
 class HarnessError(Exception):
     """A refusal that maps to a process exit code. `msg` never carries a secret or a path."""
 
-    def __init__(self, code: int, msg: str) -> None:
+    def __init__(self, code: int, msg: str, *, unprocessed: bool = False) -> None:
         super().__init__(msg)
         self.code = code
         self.msg = msg
+        self.unprocessed = unprocessed  # a failed API call the server provably did not act on
