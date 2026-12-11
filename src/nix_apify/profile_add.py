@@ -8,25 +8,32 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from nix_apify.api import ApifyApi, input_schema_of
 from nix_apify.errors import EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.plan import PPE
+from nix_apify.pricing import FLAT, lock_tier, resolve_events, start_fee
 from nix_apify.profile import Lock, load_lock, load_profile, validate_against_lock
-from nix_apify.runner import START_EVENTS, current_pricing, ts, utc_now
+from nix_apify.runner import current_pricing, ts, utc_now
 
-DEFAULT_START_PRICE = Decimal("0.00005")  # documented apify-actor-start default (api-shapes.md section 2)
 DEFAULT_CAP_USD = "0.50"
-DRIFT_FIELDS = ("build", "input_schema", "output_schema", "pricing_model", "events", "start_fee")
+DRIFT_FIELDS = (
+    "build",
+    "input_schema",
+    "output_schema",
+    "pricing_model",
+    "events",
+    "price_tier",
+    "start_fee",
+)
 # knob -> input properties it commonly maps to, after an exact-name match fails
 SYNONYMS: dict[str, tuple[str, ...]] = {
     "limit": ("maxItems", "maxResults", "resultsLimit", "maxCrawledItems", "maxCrawledPlaces", "maxRecords"),
@@ -68,37 +75,32 @@ def _output_fields(dataset: dict[str, Any]) -> list[str]:
     return found
 
 
-def _price(entry: Any) -> Decimal | None:
-    """Flat event price, or None for a tiered / malformed entry."""
-    value = entry.get("eventPriceUsd") if isinstance(entry, dict) else None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return Decimal(str(value))
+@dataclass(frozen=True)
+class _Live:
+    model: str | None
+    events: dict[str, Decimal | None]  # resolved price per event; None when unreadable
+    start_fee: Decimal | None
+    tier: str
+    unreadable: bool
 
 
-def _start_fee(actor: dict[str, Any], charge_events: dict[str, Any]) -> Decimal | None:
-    """Start event price x ceil(default memory GB) (R6); None when it cannot be read."""
-    entry = next((charge_events[n] for n in START_EVENTS if n in charge_events), None)
-    price = DEFAULT_START_PRICE if entry is None else _price(entry)
-    memory = (actor.get("defaultRunOptions") or {}).get("memoryMbytes") or 1024
-    try:
-        gigabytes = math.ceil(Decimal(str(memory)) / 1024)
-    except (InvalidOperation, ValueError, OverflowError):
-        return None
-    return None if price is None else price * max(1, gigabytes)
-
-
-def _live_pricing(
-    actor: dict[str, Any], now: datetime
-) -> tuple[str | None, dict[str, Decimal | None], Decimal | None]:
-    """(model, per-item event prices with None for tiered, start fee) of the current pricingInfo."""
+def _live_pricing(actor: dict[str, Any], now: datetime) -> _Live:
+    """The current pricingInfo resolved through the shared pricing resolver."""
     pricing = current_pricing(actor, now)
     if pricing is None:
-        return None, {}, None
+        return _Live(None, {}, None, FLAT, False)
     charge = (pricing.get("pricingPerEvent") or {}).get("actorChargeEvents")
     charge = charge if isinstance(charge, dict) else {}
-    events = {k: _price(v) for k, v in charge.items() if k not in START_EVENTS}
-    return pricing.get("pricingModel"), events, _start_fee(actor, charge)
+    resolved = resolve_events(actor, charge)
+    fee = start_fee(actor, charge)
+    priced = [v for v in (*resolved.values(), fee) if v is not None]
+    return _Live(
+        pricing.get("pricingModel"),
+        {k: v[0] if v else None for k, v in resolved.items()},
+        fee[0] if fee else None,
+        lock_tier([tag for _, tag in priced]),
+        unreadable=fee is None or any(v is None for v in resolved.values()),
+    )
 
 
 def _slug_of(full_name: str) -> str:
@@ -186,15 +188,13 @@ def add(
         raise HarnessError(EXIT_USAGE, f"profile {slug!r} already exists; edit or remove it first")
 
     actor = api.actor(full_name)
-    model, events, start_fee = _live_pricing(actor, now)
-    if model != PPE:
-        raise HarnessError(EXIT_PRICING, f"{full_name}: pricing model {model!r} is not {PPE}")
-    if not events:
+    live = _live_pricing(actor, now)
+    if live.model != PPE:
+        raise HarnessError(EXIT_PRICING, f"{full_name}: pricing model {live.model!r} is not {PPE}")
+    if not live.events:
         raise HarnessError(EXIT_PRICING, f"{full_name}: no per-item pay-per-event events to price")
-    if any(price is None for price in events.values()):
-        raise HarnessError(EXIT_PRICING, f"{full_name}: tiered event pricing is not supported")
-    if start_fee is None:
-        raise HarnessError(EXIT_PRICING, f"{full_name}: actor start fee is not a flat price")
+    if live.unreadable or live.start_fee is None:
+        raise HarnessError(EXIT_PRICING, f"{full_name}: an event price (or the start fee) is unreadable")
     tagged = (actor.get("taggedBuilds") or {}).get("latest")
     if not isinstance(tagged, dict) or not tagged.get("buildId") or not tagged.get("buildNumber"):
         raise HarnessError(EXIT_FAILURE, f"{full_name}: no latest tagged build")
@@ -209,8 +209,9 @@ def add(
         "build_number": str(tagged["buildNumber"]),
         "build_id": str(tagged["buildId"]),
         "pricing_model": PPE,
-        "events": {k: float(v) for k, v in events.items() if v is not None},
-        "start_fee_usd": float(start_fee),
+        "events": {k: float(v) for k, v in live.events.items() if v is not None},
+        "price_tier": live.tier,
+        "start_fee_usd": float(live.start_fee),
         "input_schema_sha256": _canonical_hash(input_schema),
         "output_schema_sha256": _canonical_hash(dataset),
         "input_schema": input_schema,
@@ -266,13 +267,15 @@ def check(slug: str, actors_dir: Path, api: ApifyApi, now: datetime | None = Non
         if _canonical_hash(_dataset_schema(pinned)) != lock.output_schema_sha256:
             changed.add("output_schema")
 
-    model, events, start_fee = _live_pricing(actor, now)
-    if model != lock.pricing_model:
+    live = _live_pricing(actor, now)
+    if live.model != lock.pricing_model:
         changed.add("pricing_model")
     else:
         locked = {k: Decimal(str(v)) for k, v in lock.events.items()}
-        if events != locked:
+        if live.events != locked:
             changed.add("events")
-        if start_fee != Decimal(str(lock.start_fee_usd)):
+        if live.tier != lock.price_tier:
+            changed.add("price_tier")
+        if live.start_fee != Decimal(str(lock.start_fee_usd)):
             changed.add("start_fee")
     return Drift(changed=[f for f in DRIFT_FIELDS if f in changed])

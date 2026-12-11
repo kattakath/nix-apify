@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-import math
 import os
 import tempfile
 import time
@@ -13,7 +12,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -34,12 +33,12 @@ from nix_apify.errors import (
 from nix_apify.ledger import TERMINAL, Ledger, validate_run_id
 from nix_apify.normalize import NormalizeResult, normalize_run
 from nix_apify.plan import PPE, Plan, make_plan, write_plan
+from nix_apify.pricing import resolve_events, start_fee
 from nix_apify.profile import Lock, Profile, load_lock, load_profile
 
 DEFAULT_DEADLINE_S = 3600
 POLL_PAUSE_S = 2.0
 SETTLE_S = 10.0  # Apify advises re-reading cost figures ~10 s after a run ends
-START_EVENTS = ("apify-actor-start", "actor-start")
 
 
 @dataclass(frozen=True)
@@ -108,29 +107,20 @@ def check_live_prices(api: ApifyApi, profile: Profile, lock: Lock, now: datetime
     pricing = current_pricing(actor, now)
     if pricing is None or pricing.get("pricingModel") != PPE:
         raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live pricing model is not {PPE}")
-    live = (pricing.get("pricingPerEvent") or {}).get("actorChargeEvents") or {}
-
-    def price(event: str) -> Decimal:
-        entry = live.get(event)
-        value = entry.get("eventPriceUsd") if isinstance(entry, dict) else None
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise HarnessError(EXIT_DRIFT, f"{profile.slug}: event {event!r} has no flat live price")
-        return Decimal(str(value))
-
+    charge = (pricing.get("pricingPerEvent") or {}).get("actorChargeEvents")
+    charge = charge if isinstance(charge, dict) else {}
+    resolved = resolve_events(actor, charge)  # the shared resolver: flat, or the user's tier / worst case
     for event in profile.per_item_events:
-        if price(event) > Decimal(str(lock.events[event])):
+        priced = resolved.get(event)
+        if priced is None:
+            raise HarnessError(EXIT_DRIFT, f"{profile.slug}: event {event!r} has no readable live price")
+        if priced[0] > Decimal(str(lock.events[event])):
             raise HarnessError(EXIT_DRIFT, f"{profile.slug}: price of event {event!r} rose since the lock")
-    for name in START_EVENTS:
-        if name in live:
-            memory = (actor.get("defaultRunOptions") or {}).get("memoryMbytes") or 1024
-            try:
-                gigabytes = math.ceil(Decimal(str(memory)) / 1024)
-            except (InvalidOperation, ValueError, OverflowError):
-                raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live default memory is unreadable") from None
-            fee = price(name) * max(1, gigabytes)
-            if fee > Decimal(str(lock.start_fee_usd)):
-                raise HarnessError(EXIT_DRIFT, f"{profile.slug}: actor start fee rose since the lock")
-            break
+    fee = start_fee(actor, charge)
+    if fee is None:
+        raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live start fee (or default memory) is unreadable")
+    if fee[0] > Decimal(str(lock.start_fee_usd)):
+        raise HarnessError(EXIT_DRIFT, f"{profile.slug}: actor start fee rose since the lock")
 
 
 # --- run -----------------------------------------------------------------------------------

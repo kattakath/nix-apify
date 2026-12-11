@@ -5,6 +5,7 @@
   "build_id": "bLd0123456789abcd",
   "pricing_model": "PAY_PER_EVENT",
   "events": { "widget-result": 0.002, "widget-detail": 0.004 },
+  "price_tier": "FLAT",
   "start_fee_usd": 0.00005,
   "input_schema_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
   "output_schema_sha256": "2222222222222222222222222222222222222222222222222222222222222222",

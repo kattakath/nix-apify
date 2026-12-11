@@ -10,6 +10,7 @@ from stub_api import fixture
 from nix_apify import cli
 from nix_apify.api import ApifyApi
 from nix_apify.errors import EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
+from nix_apify.plan import make_plan
 from nix_apify.profile import load_lock, load_profile, validate_against_lock
 from nix_apify.profile_add import Drift, add, check
 
@@ -105,17 +106,65 @@ def test_add_refuses_non_ppe_and_writes_nothing(stub_api, api, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_add_refuses_tiered_event(stub_api, api, tmp_path):
-    tiered = {
-        "eventTitle": "t",
-        "eventDescription": "d",
-        "eventTieredPricingUsd": {"FREE": {"tieredEventPriceUsd": 0.002}},
-    }
-    actor = _events(fixture("actor.json"), {"widget-found": tiered})
-    with pytest.raises(HarnessError) as e:
-        _added(stub_api, api, tmp_path, actor=actor)
-    assert e.value.code == EXIT_PRICING
-    assert list(tmp_path.iterdir()) == []
+ARRAY = [
+    {"tier": "FREE", "priceUsd": 0.008},
+    {"tier": "BRONZE", "priceUsd": 0.007},
+    {"tier": "GOLD", "priceUsd": 0.005},
+]
+MAP = {
+    "FREE": {"tieredEventPriceUsd": 0.008},
+    "BRONZE": {"tieredEventPriceUsd": 0.007},
+    "GOLD": {"tieredEventPriceUsd": 0.005},
+}
+
+
+def _tiered_actor(shape, user_tier=None):
+    key, value = ("tieredPricing", ARRAY) if shape == "array" else ("eventTieredPricingUsd", MAP)
+    actor = _events(
+        fixture("actor.json"), {"widget-found": {"eventTitle": "t", "eventDescription": "d", key: value}}
+    )
+    if user_tier:
+        actor["data"]["userTier"] = user_tier
+    return actor
+
+
+@pytest.mark.parametrize(
+    ("shape", "user_tier", "price", "tier"),
+    [
+        ("array", "FREE", 0.008, "FREE"),
+        ("array", None, 0.008, "MAX"),
+        ("array", "PLATINUM", 0.008, "MAX"),  # a tier the event does not list falls back to the worst case
+        ("map", "GOLD", 0.005, "GOLD"),
+        ("map", None, 0.008, "MAX"),
+    ],
+)
+def test_add_accepts_tiered_events(stub_api, api, tmp_path, shape, user_tier, price, tier):
+    _, lock_path = _added(stub_api, api, tmp_path, actor=_tiered_actor(shape, user_tier))
+    lock = json.loads(lock_path.read_text())
+    assert lock["events"] == {"widget-found": price} and lock["price_tier"] == tier
+
+
+def test_flat_pricing_records_flat_tier(stub_api, api, tmp_path):
+    _, lock_path = _added(stub_api, api, tmp_path)
+    assert json.loads(lock_path.read_text())["price_tier"] == "FLAT"
+
+
+def test_plan_projects_with_the_resolved_tier_price(stub_api, api, tmp_path):
+    toml_path, lock_path = _added(stub_api, api, tmp_path, actor=_tiered_actor("map", "GOLD"))
+    plan = make_plan(load_profile(toml_path), load_lock(lock_path), {"limit": "10", "query": "w"}, KNOBS)
+    assert plan.projected_usd == pytest.approx(10 * 0.005 + 0.00005)
+
+
+def test_check_tier_change_and_price_change_are_distinct(stub_api, api, tmp_path):
+    live = {"actor": _tiered_actor("map", "FREE")}
+    stub_api.register("GET", ACTOR_PATH, lambda rec: live["actor"])
+    stub_api.register("GET", BUILD_PATH, _build(DATASET))
+    add(NAME, tmp_path, KNOBS, api, now=NOW)
+    assert check("widget-finder", tmp_path, api, now=NOW).changed == []
+    live["actor"] = _tiered_actor("map", "GOLD")  # the user upgraded: cheaper tier
+    assert check("widget-finder", tmp_path, api, now=NOW).changed == ["events", "price_tier"]
+    live["actor"] = _tiered_actor("map")  # tier unknown again: worst case equals the FREE price
+    assert check("widget-finder", tmp_path, api, now=NOW).changed == ["price_tier"]
 
 
 START = {"widget-found": _flat(0.001), "apify-actor-start": _flat(0.00005)}

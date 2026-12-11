@@ -37,6 +37,7 @@ class Lock:
     build_id: str
     pricing_model: str
     events: dict[str, float]
+    price_tier: str
     start_fee_usd: float
     input_schema_sha256: str
     output_schema_sha256: str

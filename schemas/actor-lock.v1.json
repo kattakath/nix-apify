@@ -6,7 +6,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "actor_id", "actor", "build_number", "build_id", "pricing_model", "events", "start_fee_usd",
+    "actor_id", "actor", "build_number", "build_id", "pricing_model", "events", "price_tier", "start_fee_usd",
     "input_schema_sha256", "output_schema_sha256", "input_schema", "output_fields", "locked_at"
   ],
   "properties": {
@@ -20,6 +20,7 @@
       "type": "object",
       "additionalProperties": { "type": "number", "minimum": 0 }
     },
+    "price_tier": { "description": "Tier the event prices resolve to: a tier name, MAX (worst case) or FLAT (no tiered event).", "type": "string", "minLength": 1 },
     "start_fee_usd": { "type": "number", "minimum": 0 },
     "input_schema_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "output_schema_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

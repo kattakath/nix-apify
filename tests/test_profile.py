@@ -66,6 +66,7 @@ def test_lock_round_trip():
     "mutate",
     [
         lambda d: d.pop("start_fee_usd"),
+        lambda d: d.pop("price_tier"),
         lambda d: d.update(input_schema_sha256="abc"),
         lambda d: d.update(locked_at="yesterday"),
         lambda d: d["events"].update(x=-1),

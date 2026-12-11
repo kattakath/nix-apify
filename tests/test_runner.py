@@ -170,6 +170,50 @@ def test_price_rise_refuses_exit_5(plan, profile, lock, harness, api, ledger, st
     assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
 
 
+def _tiered_live(user_tier="FREE", result=0.008, detail=0.009):
+    def tiered(price):
+        return {
+            "eventTitle": "t",
+            "eventDescription": "d",
+            "tieredPricing": [{"tier": "FREE", "priceUsd": price}, {"tier": "GOLD", "priceUsd": price / 2}],
+        }
+
+    live = _live_actor()
+    events = live["data"]["pricingInfos"][0]["pricingPerEvent"]["actorChargeEvents"]
+    events["widget-result"], events["widget-detail"] = tiered(result), tiered(detail)
+    live["data"]["userTier"] = user_tier
+    return live
+
+
+@pytest.fixture
+def tiered_lock(lock):
+    return dataclasses.replace(
+        lock, events={"widget-result": 0.008, "widget-detail": 0.009}, price_tier="FREE"
+    )
+
+
+def test_tiered_unchanged_passes_live_check(plan, profile, tiered_lock, harness, api, ledger, stub_api):
+    _wire(stub_api, live=_tiered_live())
+    _go(plan, profile, tiered_lock, harness, api, ledger)
+    assert stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
+
+
+def test_tiered_user_tier_price_rise_refuses_exit_5(
+    plan, profile, tiered_lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api, live=_tiered_live(detail=0.0095))
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, tiered_lock, harness, api, ledger)
+    assert e.value.code == EXIT_DRIFT and "widget-detail" in e.value.msg
+    assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
+
+
+def test_tier_upgrade_alone_does_not_refuse(plan, profile, tiered_lock, harness, api, ledger, stub_api):
+    _wire(stub_api, live=_tiered_live(user_tier="GOLD"))  # cheaper tier now
+    _go(plan, profile, tiered_lock, harness, api, ledger)
+    assert stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
+
+
 def test_second_run_reuses_dataset(plan, profile, lock, harness, api, ledger, stub_api):
     _wire(stub_api)
     first = _go(plan, profile, lock, harness, api, ledger)
