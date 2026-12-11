@@ -691,7 +691,17 @@ LIVE_REFUSALS = {
     # I3: the server's minimum cap rose above this profile's cap -> 3
     "minimal-above-cap": (lambda d: _info(d).update(minimalMaxTotalChargeUsd=0.75), EXIT_COST),
     "minimal-unreadable": (lambda d: _info(d).update(minimalMaxTotalChargeUsd="lots"), EXIT_DRIFT),
+    # Minor 7: a price list that has not started yet is never read as current
+    "future-only-pricing": (lambda d: _info(d).update(startedAt="2027-01-01T00:00:00.000Z"), EXIT_DRIFT),
+    "pricing-without-startedAt": (lambda d: _info(d).pop("startedAt"), EXIT_DRIFT),
 }
+
+
+def test_revalidate_checks_profile_lock_agreement(plan, profile, lock):
+    # Minor 5: a stored plan re-run against a lock for another actor is refused (one home for the rule)
+    with pytest.raises(HarnessError) as e:
+        revalidate_plan(plan, profile, dataclasses.replace(lock, actor="example/other-widget"))
+    assert e.value.code == EXIT_USAGE
 
 
 @pytest.mark.parametrize("case", sorted(LIVE_REFUSALS))

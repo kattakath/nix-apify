@@ -373,6 +373,15 @@ def test_add_accepts_platform_flag_false(stub_api, api, tmp_path):
     _added(stub_api, api, tmp_path, actor=actor)
 
 
+def test_add_refuses_future_only_pricing(stub_api, api, tmp_path):
+    # Minor 7: no price list in force yet -> no current pricing -> exit 4, nothing written
+    actor = _pricing(fixture("actor.json"), startedAt="2027-01-01T00:00:00.000Z")
+    with pytest.raises(HarnessError) as e:
+        _added(stub_api, api, tmp_path, actor=actor)
+    assert e.value.code == EXIT_PRICING
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_add_refuses_unreadable_minimum(stub_api, api, tmp_path):
     actor = _pricing(fixture("actor.json"), minimalMaxTotalChargeUsd="lots")
     with pytest.raises(HarnessError) as e:
