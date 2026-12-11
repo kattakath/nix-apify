@@ -207,3 +207,24 @@ Package layout inside `src/`; transform implementation; exit-code numbering (fix
 Profiles + a fixed transform set cover real Actors without per-actor code. § 9's three actors are the
 test: if any needs code, the transform set grows (core change, tested), never an actor-specific branch.
 
+
+## Amendments from the build (2026-12-11)
+
+The build and its final review changed these points. Where a section above and this table disagree,
+this table wins. The implementation plan is left as written: it is the record of the original argument.
+
+| Section | Was | Now | Ruling |
+|---|---|---|---|
+| §3 cost model, §5.3 budget | month-to-date + projected max ≤ monthly cap | month-to-date + **per-run cap** ≤ monthly cap; a run with no actual charge yet (open run, open intent, `finished` without a charge) counts at its cap. The server enforces the cap, not the projection, and charges outside the profile (one-time or unlisted events) can exceed the projection up to the cap. The projection still has to fit the per-run cap | R39 |
+| §3 cost model | tiered event prices refused | tiered prices accepted: the user's tier when the Actor reports one listed for the event, else the highest tier price; the lock records the tier used (`price_tier`: a tier, `MAX` or `FLAT`) | R38 |
+| §3, §5.2 build pin | the profile must not name `latest` | the profile `build` and the lock `build_number` must be a build number `N.N` or `N.N.N`; every tag is refused (exit 2) | R40 |
+| §3 PPE only | non-PPE refused (exit 4) | also refused with exit 4: `isPPEPlatformUsagePaidByUser` other than absent or `false`, because platform compute has no term in the projection. The lock records `minimal_max_total_charge_usd` (nullable); a per-run cap below the Actor's minimum is refused with exit 3 at plan time and at the live re-check | R40 |
+| §3 PPE only, §5.3 `run` | non-PPE → exit 4 | a lock that is not PPE still exits 4; a **live** Actor that is no longer PPE at run time exits 5, as drift from its lock. The live re-check also refuses (5) when the Actor fetched by name has a different id from `lock.actor_id`; `profile check` reports that as `actor_id` drift | R29, R40 |
+| §3 cost model | no `limit` alias → exit 3 | a profile without a `limit` alias fails to load (exit 2); a plan with no limit value from the knob, profile default or schema default exits 3 | R21 |
+| §5.1 consumer flake | apps `run` and `check-drift` | `apps.<cli>` (the CLI under the consumer's name) and `apps.refresh`; drift is `<cli> profile check`; checks `profiles-valid`, `cli-spec-drift`, `agents-md-drift` | consumer app names |
+| §5.3 `run` order | monthly check, then price check, then reuse | reuse first (a free reuse is never refused by a full month), then under one lock: reuse again, monthly check, live price check, write-ahead intent, start | R27 |
+| §5.3 ledger | `started` and `finished` lines; CLI `ledger`, `spend` | also `starting` (write-ahead intent before the POST) and `cancelled` (the POST provably created no run); `ledger reconcile` closes finished open runs and `ledger resolve` settles an intent whose outcome is unknown | R30 |
+| §5.3 normalize | `records/<record>/<slug>.jsonl` | `records/<record>/<slug>/<run-id>.jsonl`, rejects likewise: per-run outputs make normalize idempotent | R17 |
+| §5.3 CLI table | the commands listed there | also `profile validate` (offline), `cli spec` (renders `docs/cli.md`) and `claude-md` (writes `AGENTS.md`) | R35 |
+| §3 secrets | the token is read only via `secret exec` | the CLI reads the token from the environment variable `harness.toml` names (default `APIFY_TOKEN`); `secret exec` is one optional way to set it, used by `apps.refresh` | wording |
+| §8 weakest assumption | profiles + a fixed transform set cover real Actors | still the bet. Known gap from the example consumer: a value that must become a boolean by equality (for example a quality label to a flag) needs a source field already shaped as 1/0; there is no `eq(x)` transform yet | wording |
