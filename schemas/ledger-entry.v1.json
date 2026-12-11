@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kattakath/nix-apify/schemas/ledger-entry.v1.json",
+  "title": "ledger-entry.v1",
+  "description": "One line of the append-only run ledger: a run started (with its projected worst-case cost) or finished (with the actual charge).",
+  "$defs": {
+    "ts": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "run_id": { "type": "string", "pattern": "^[A-Za-z0-9]{1,64}$" }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "ts", "slug", "plan_hash", "run_id", "build", "projected_usd", "cap_usd"],
+      "properties": {
+        "event": { "const": "started" },
+        "ts": { "$ref": "#/$defs/ts" },
+        "slug": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+        "plan_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "run_id": { "$ref": "#/$defs/run_id" },
+        "build": { "type": "string", "minLength": 1 },
+        "projected_usd": { "type": "number", "minimum": 0 },
+        "cap_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "ts", "run_id", "status", "charged_usd", "dataset_id"],
+      "properties": {
+        "event": { "const": "finished" },
+        "ts": { "$ref": "#/$defs/ts" },
+        "run_id": { "$ref": "#/$defs/run_id" },
+        "status": { "enum": ["SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"] },
+        "charged_usd": { "type": ["number", "null"], "minimum": 0 },
+        "dataset_id": { "type": ["string", "null"], "minLength": 1 }
+      }
+    }
+  ]
+}

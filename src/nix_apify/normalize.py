@@ -13,6 +13,8 @@ import jsonschema
 
 from nix_apify.errors import EXIT_USAGE, HarnessError
 from nix_apify.filter import load_filter
+from nix_apify.ledger import validate_run_id
+from nix_apify.profile import load_profile
 from nix_apify.transforms import TransformError, apply, delete_path
 
 
@@ -133,3 +135,19 @@ def normalize(
         ]
     )
     return NormalizeResult(len(records), counts, records_path, rejects_path)
+
+
+def normalize_run(harness, root: Path, run_id: str) -> NormalizeResult:
+    """Locate the run's raw file under $DATA/raw/*/, load its profile + record contract, normalize."""
+    validate_run_id(run_id)
+    matches = sorted(harness.data_root().glob(f"raw/*/{run_id}.jsonl"))
+    if len(matches) != 1:
+        raise HarnessError(EXIT_USAGE, f"run {run_id!r}: expected exactly one raw file, found {len(matches)}")
+    raw = matches[0]
+    profile = load_profile(root / "actors" / f"{raw.parent.name}.toml")
+    contract_file = root / "records" / f"{profile.record}.json"
+    try:
+        contract = json.loads(contract_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raise HarnessError(EXIT_USAGE, f"cannot read record contract {contract_file.name}") from None
+    return normalize(raw, profile, harness, contract, run_id=run_id)

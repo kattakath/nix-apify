@@ -5,15 +5,19 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
 from nix_apify import __version__
-from nix_apify.config import load_harness
+from nix_apify.api import ApifyApi, api_base_from_env
+from nix_apify.config import Harness, load_harness
 from nix_apify.errors import EXIT_OK, EXIT_USAGE, HarnessError
-from nix_apify.normalize import normalize
-from nix_apify.plan import make_plan, write_plan
+from nix_apify.ledger import Ledger
+from nix_apify.normalize import normalize_run
+from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile
+from nix_apify.runner import fetch, reconcile, refresh, revalidate_plan, run, utc_now
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,19 +38,154 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("slug")
     pl.add_argument("--in", dest="knobs", action="append", default=[], metavar="K=V")
     pl.add_argument("--json", action="store_true", help="print a small JSON summary")
+    r = sub.add_parser("run", help="run a stored plan under the per-run and monthly caps")
+    r.add_argument("--plan-hash", required=True)
+    r.add_argument("--fresh", action="store_true", help="ignore a prior successful run of this plan")
+    r.add_argument("--json", action="store_true")
+    f = sub.add_parser("fetch", help="download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl")
+    f.add_argument("run_id")
+    f.add_argument("--json", action="store_true")
+    rf = sub.add_parser("refresh", help="plan, run, fetch and normalize in one step")
+    rf.add_argument("slug")
+    rf.add_argument("--in", dest="knobs", action="append", default=[], metavar="K=V")
+    rf.add_argument("--fresh", action="store_true")
+    rf.add_argument("--json", action="store_true")
+    lg = sub.add_parser(
+        "ledger", help="per-month totals and open runs; `reconcile` closes finished open runs"
+    )
+    lg.add_argument("action", nargs="?", choices=["reconcile"])
+    lg.add_argument("--json", action="store_true")
+    sp = sub.add_parser("spend", help="$ per profile for a month")
+    sp.add_argument("--month", metavar="YYYY-MM")
+    sp.add_argument("--json", action="store_true")
     return p
 
 
-def cmd_plan(args: argparse.Namespace) -> int:
-    harness = load_harness(args.harness)
-    if args.slug != Path(args.slug).name or args.slug.startswith("."):
-        raise HarnessError(EXIT_USAGE, "invalid profile slug")
+def _knobs(items: list[str]) -> dict[str, str]:
     knobs: dict[str, str] = {}
-    for item in args.knobs:
+    for item in items:
         key, sep, value = item.partition("=")
         if not sep or not key or key in knobs:
             raise HarnessError(EXIT_USAGE, "--in expects unique K=V pairs")
         knobs[key] = value
+    return knobs
+
+
+def _slug(slug: str) -> str:
+    if slug != Path(slug).name or slug.startswith("."):
+        raise HarnessError(EXIT_USAGE, "invalid profile slug")
+    return slug
+
+
+def _api(harness: Harness) -> ApifyApi:
+    """Token is read only when a network command runs; it never leaves env, URL or messages."""
+    token = os.environ.get(harness.token_env)
+    if not token:
+        raise HarnessError(EXIT_USAGE, f"environment variable {harness.token_env} is not set")
+    return ApifyApi(token, api_base_from_env(os.environ))
+
+
+def _ledger(harness: Harness) -> Ledger:
+    return Ledger(harness.state_root() / "ledger.jsonl")
+
+
+def _emit(args: argparse.Namespace, summary: dict, lines: list[str]) -> int:
+    if args.json:
+        print(json.dumps(summary, sort_keys=True))
+    else:
+        print("\n".join(lines))
+    return EXIT_OK
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    api = _api(harness)  # token check first: nothing else runs without it
+    stored = load_plan(harness.state_root(), args.plan_hash)
+    actors = args.harness.parent / "actors"
+    profile = load_profile(actors / f"{_slug(stored.slug)}.toml")
+    lock = load_lock(actors / f"{stored.slug}.lock.json")
+    plan = revalidate_plan(stored, profile, lock)
+    res = run(plan, profile, lock, harness, api, _ledger(harness), fresh=args.fresh)
+    summary = {
+        "run_id": res.run_id,
+        "status": res.status,
+        "charged_usd": res.charged_usd,
+        "dataset_id": res.dataset_id,
+        "reused": res.reused,
+    }
+    return _emit(args, summary, [f"{k}: {v}" for k, v in summary.items()])
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    api = _api(harness)
+    res = fetch(args.run_id, harness, api, _ledger(harness))
+    summary = {"run_id": res.run_id, "count": res.count, "path": str(res.path)}
+    return _emit(args, summary, [f"fetched: {res.count}", f"raw: {res.path}"])
+
+
+def cmd_refresh(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    knobs = _knobs(args.knobs)
+    slug = _slug(args.slug)
+    api = _api(harness)
+    out = refresh(slug, knobs, harness, args.harness, api, _ledger(harness), fresh=args.fresh)
+    n = out.normalized
+    summary = {
+        "slug": slug,
+        "run_id": out.run.run_id,
+        "reused": out.run.reused,
+        "charged_usd": out.run.charged_usd,
+        "projected_usd": out.plan.projected_usd,
+        "fetched": out.fetched.count,
+        "kept": n.kept,
+        "rejected": sum(n.rejected.values()),
+        "raw": str(out.fetched.path),
+        "records": str(n.records_path),
+    }
+    lines = [
+        f"run: {out.run.run_id}" + (" (reused, no charge)" if out.run.reused else ""),
+        f"charged: {out.run.charged_usd if out.run.charged_usd is not None else 'unknown'} "
+        f"(projected ${out.plan.projected_usd:.5f})",
+        f"fetched: {out.fetched.count}",
+        f"kept: {n.kept}",
+        *[f"rejected {reason}: {c}" for reason, c in sorted(n.rejected.items())],
+        f"raw: {out.fetched.path}",
+        f"records: {n.records_path}",
+    ]
+    return _emit(args, summary, lines)
+
+
+def cmd_ledger(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    ledger = _ledger(harness)
+    closed: list[str] = []
+    if args.action == "reconcile":
+        closed = reconcile(ledger, _api(harness))
+    months = {m: round(v, 5) for m, v in sorted(ledger.months().items())}
+    open_runs = len(ledger.open_runs())
+    summary = {"months": months, "open_runs": open_runs, "monthly_cap_usd": harness.monthly_usd}
+    lines = [f"{m}: ${v:.5f}" for m, v in months.items()] + [f"open runs: {open_runs}"]
+    if args.action == "reconcile":
+        summary["closed"] = len(closed)
+        lines.append(f"closed: {len(closed)}")
+    return _emit(args, summary, lines)
+
+
+def cmd_spend(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    month = args.month or utc_now().strftime("%Y-%m")
+    if len(month) != 7 or month[4] != "-" or not (month[:4] + month[5:]).isdigit():
+        raise HarnessError(EXIT_USAGE, "--month expects YYYY-MM")
+    slugs = {k: round(v, 5) for k, v in sorted(_ledger(harness).spend(month).items())}
+    summary = {"month": month, "slugs": slugs}
+    return _emit(args, summary, [f"{k}: ${v:.5f}" for k, v in slugs.items()] or [f"{month}: no spend"])
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    _slug(args.slug)
+    knobs = _knobs(args.knobs)
     state = harness.state_root()
     actors = args.harness.parent / "actors"
     profile = load_profile(actors / f"{args.slug}.toml")
@@ -80,22 +219,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
 
 def cmd_normalize(args: argparse.Namespace) -> int:
-    harness_path = args.harness
-    harness = load_harness(harness_path)
-    root = harness_path.parent
-    matches = sorted(harness.data_root().glob(f"raw/*/{args.run_id}.jsonl"))
-    if len(matches) != 1:
-        raise HarnessError(
-            EXIT_USAGE, f"run {args.run_id!r}: expected exactly one raw file, found {len(matches)}"
-        )
-    raw = matches[0]
-    profile = load_profile(root / "actors" / f"{raw.parent.name}.toml")
-    contract_file = root / "records" / f"{profile.record}.json"
-    try:
-        contract = json.loads(contract_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        raise HarnessError(EXIT_USAGE, f"cannot read record contract {contract_file.name}") from None
-    res = normalize(raw, profile, harness, contract, run_id=args.run_id)
+    harness = load_harness(args.harness)
+    res = normalize_run(harness, args.harness.parent, args.run_id)
     print(f"kept: {res.kept}")
     for reason, n in sorted(res.rejected.items()):
         print(f"rejected {reason}: {n}")
@@ -107,10 +232,18 @@ def cmd_normalize(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
-        if getattr(args, "command", None) == "normalize":
-            return cmd_normalize(args)
-        if getattr(args, "command", None) == "plan":
-            return cmd_plan(args)
+        command = getattr(args, "command", None)
+        handler = {
+            "normalize": cmd_normalize,
+            "plan": cmd_plan,
+            "run": cmd_run,
+            "fetch": cmd_fetch,
+            "refresh": cmd_refresh,
+            "ledger": cmd_ledger,
+            "spend": cmd_spend,
+        }.get(command or "")
+        if handler:
+            return handler(args)
     except HarnessError as e:
         print(f"error: {e.msg}", file=sys.stderr)
         return e.code
