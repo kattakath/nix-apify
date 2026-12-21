@@ -11,7 +11,7 @@ import pytest
 
 from nix_apify.api import ApifyApi
 from nix_apify.config import load_harness
-from nix_apify.errors import EXIT_COST, EXIT_DRIFT, EXIT_UPSTREAM, HarnessError
+from nix_apify.errors import EXIT_COST, EXIT_DRIFT, EXIT_UPSTREAM, EXIT_USAGE, HarnessError
 from nix_apify.ledger import Ledger
 from nix_apify.pipeline import load_pipeline, make_pipeline_plan
 from nix_apify.pipeline_run import refresh_pipeline, run_pipeline
@@ -75,7 +75,9 @@ def _run(run_id, actor, ds, status="SUCCEEDED", usage=0.01):
 RUN_G2 = "gammaRun0000002"
 
 
-def _wire(stub, *, gamma_status="SUCCEEDED", beta_status="SUCCEEDED", beta_rows=BETA_ROWS):
+def _wire(
+    stub, *, gamma_status="SUCCEEDED", beta_status="SUCCEEDED", beta_rows=BETA_ROWS, gamma_rows=GAMMA_ROWS
+):
     """Stateful routes: flip `state` between attempts. Each enrich start gets the next run id."""
     state = {BETA: beta_status, GAMMA: gamma_status, "gamma_runs": [RUN_G, RUN_G2]}
 
@@ -91,7 +93,7 @@ def _wire(stub, *, gamma_status="SUCCEEDED", beta_status="SUCCEEDED", beta_rows=
 
     for actor, run_ids, ds, rows in (
         (BETA, [RUN_B], DS_B, beta_rows),
-        (GAMMA, [RUN_G, RUN_G2], DS_G, GAMMA_ROWS),
+        (GAMMA, [RUN_G, RUN_G2], DS_G, gamma_rows),
     ):
         stub.register("POST", f"/acts/{actor}/runs", start(actor, ds), status=201)
         for run_id in run_ids:
@@ -260,3 +262,75 @@ def test_cli_pipeline_unknown_plan_hash_exit_2(env, capsys):
     assert (
         cli.main(["--harness", str(root / "harness.toml"), "pipeline", "run", "--plan-hash", "0" * 16]) == 2
     )
+
+
+# --- gating (operator ruling 2026-12-21): source = hook, no hold; enrich = neither; every line = hook ->
+# hold -> contract --------------------------------------------------------------------------------------
+
+GATE_FILTER = """from nix_apify.filter import FilterDecision
+
+
+def decide(row):
+    if row.get("title") == "blocked":
+        return FilterDecision(keep=False, rules=["H-BLOCK"])
+    if "forbidden" in (row.get("tags") or []):
+        return FilterDecision(keep=False, rules=["H-TERM"])
+    return FilterDecision(keep=True, rules=[])
+"""
+
+
+def _beta(wid, name, tags):
+    return {"widgetId": wid, "widgetName": name, "href": f"https://w.example/{wid[1:]}", "lengthMinutes": 1,
+            "addedAgo": "1 day ago", "isHD": False, "widgetTags": tags}  # fmt: skip
+
+
+def _gamma(wid, labels):
+    return {"sku": wid, "headline": wid.upper(), "permalink": f"https://w.example/{wid[1:]}",
+            "metrics": {"runtimeSeconds": 60}, "createdTs": 1765000000, "media": {"hd": 0}, "labels": labels}  # fmt: skip
+
+
+@pytest.fixture
+def gated(env, monkeypatch):
+    root, _harness, ledger, api, p = env
+    (root / "gate_filter_e2e.py").write_text(GATE_FILTER)
+    with open(root / "harness.toml", "a") as f:
+        f.write('\n[filter]\nentry = "gate_filter_e2e:decide"\npython_path = ["."]\n'
+                'require_any = ["tags"]\nrequire_rule = "H-META"\n')  # fmt: skip
+    harness = load_harness(root / "harness.toml")
+    return root, harness, ledger, api, p
+
+
+def test_the_gate_runs_on_every_emitted_line_not_on_the_sides(gated, stub_api):
+    root, harness, ledger, api, p = gated
+    beta = [
+        _beta("w1", "one", []),  # thin at the source, filled by the enrich side: ships
+        _beta("w2", "two", []),  # thin, no enrich partner: held as a missing line (side source)
+        _beta("w3", "three", ["b"]),  # the hard-tier term arrives only with the enrich side's tags
+        _beta("w4", "blocked", ["b"]),  # the source-side hook condemns it: no url, no paid enrich
+    ]
+    gamma = [_gamma("w1", ["g1"]), _gamma("w3", ["forbidden"]), _gamma("w9", [])]  # w9: a thin extra
+    _wire(stub_api, beta_rows=beta, gamma_rows=gamma)
+    out = refresh_pipeline(p, {"limit": "5"}, harness, root, api, ledger, **KW)
+    posted = stub_api.calls("POST", f"/acts/{GAMMA}/runs")[0].body
+    assert posted["startUrls"] == ["https://w.example/1", "https://w.example/2", "https://w.example/3"]
+    assert [(r["id"], r["enrich"], r["tags"]) for r in _lines(out.records_path)] == [("w1", "merged", ["g1"])]
+    assert _lines(out.rejects_path) == [
+        {"reason": "require_any", "side": "source", "index": 1, "id": "w2", "rules": ["H-META"]},
+        {"reason": "filter", "side": "merged", "index": 2, "id": "w3", "rules": ["H-TERM"]},
+        {"reason": "require_any", "side": "enrich", "index": 2, "id": "w9", "rules": ["H-META"]},
+    ]
+    data = harness.data_root()  # side outputs never sit beside gated records
+    assert sorted(x.parent.parent.parent.name for x in data.glob("records*/*/*/*.jsonl")) == [
+        "records", "records-unfiltered", "records-unheld"]  # fmt: skip
+    assert not (data / "records" / "widget.v1" / "beta").exists()
+
+
+def test_a_hold_field_in_neither_map_refuses_before_any_request(gated, stub_api):
+    root, _harness, ledger, api, p = gated
+    text = (root / "harness.toml").read_text().replace('require_any = ["tags"]', 'require_any = ["colour"]')
+    (root / "harness.toml").write_text(text)
+    harness = load_harness(root / "harness.toml")
+    with pytest.raises(HarnessError) as e:
+        refresh_pipeline(p, {"limit": "5"}, harness, root, api, ledger, **KW)
+    assert e.value.code == EXIT_USAGE and "colour" in e.value.msg
+    assert stub_api.calls("POST", f"/acts/{BETA}/runs") == []

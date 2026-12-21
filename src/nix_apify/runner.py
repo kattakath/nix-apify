@@ -30,7 +30,7 @@ from nix_apify.errors import (
     EXIT_USAGE,
     HarnessError,
 )
-from nix_apify.filter import preflight
+from nix_apify.filter import preflight, preflight_filter
 from nix_apify.ledger import (
     COMPUTE_FIELDS,
     PRICE_FIELDS,
@@ -304,11 +304,19 @@ def run(
     settle_polls: int = SETTLE_POLLS,
     reserve_usd: float = 0.0,
     pipeline_id: str | None = None,
+    hold: bool = True,
 ) -> RunResult:
     """`reserve_usd`: a pipeline's source run also holds room in the month for the enrich run's cap, so the
-    pair never starts when the second could not. `pipeline_id`: written on both ledger lines."""
+    pair never starts when the second could not. `pipeline_id`: written on both ledger lines. `hold=False`
+    (a pipeline side, whose gate runs on the merged line): the filter must load, but the profile's [map]
+    need not carry the `require_any` fields; the pipeline checks them against both maps."""
     # library callers cannot skip it; refuses even a free reuse, since the reused rows are normalized next
-    preflight(harness, profile)
+    if hold:
+        preflight(harness, profile)
+    elif pipeline_id is None:
+        raise HarnessError(EXIT_USAGE, "run(hold=False) is for a pipeline side only")
+    else:
+        preflight_filter(harness)
 
     def reuse() -> RunResult | None:
         hit = None if fresh else ledger.find_succeeded(plan.plan_hash)

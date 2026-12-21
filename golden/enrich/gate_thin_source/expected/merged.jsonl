@@ -1,0 +1,2 @@
+{"enrich":"merged","id":"a1","tags":["t1"],"title":"one","url":"https://x.example/a1"}
+{"enrich":"missing","id":"a3","rating":0,"title":"three","url":"https://x.example/a3"}

@@ -1,4 +1,5 @@
-"""S1: `[filter] require_any` + `require_rule`, a safety-metadata hold before the filter."""
+"""S1: `[filter] require_any` + `require_rule`, a safety-metadata hold after the filter hook (order:
+hook -> hold -> contract, operator ruling 2026-12-21)."""
 
 import json
 import shutil
@@ -71,15 +72,21 @@ def _lines(p):
     return [json.loads(x) for x in Path(p).read_text(encoding="utf-8").splitlines() if x]
 
 
-def test_hold_rejects_rows_with_no_safety_metadata_before_the_filter(tmp_path, spy):
+def test_hold_rejects_rows_with_no_safety_metadata_after_the_filter(tmp_path, spy):
     res = _normalize(tmp_path, _harness(filter_entry="stub_filter:spy"))
     rejects = _lines(res.rejects_path)
     held = [r for r in rejects if r["rules"] == ["H-META"]]
     assert [r["id"] for r in held] == ["w0", "w2", "w3"]
     assert held[0] == {"reason": "filter", "rules": ["H-META"], "index": 0, "id": "w0"}
-    assert spy == ["w1", "w4", "w5"]  # the filter never saw a held row
+    assert spy == [r["id"] for r in ROWS]  # the hook sees every mapped row, thin ones included
     assert [r["id"] for r in _lines(res.records_path)] == ["w1", "w4", "w5"]
     assert res.rejected == {"filter": 3}
+
+
+def test_a_thin_row_the_hook_blocks_is_recorded_under_the_hook_rule(tmp_path, spy):
+    rows = [{"id": "w7", "title": "blocked widget"}]  # thin AND hard-blocked
+    res = _normalize(tmp_path, _harness(filter_entry="stub_filter:spy"), rows)
+    assert _lines(res.rejects_path) == [{"reason": "filter", "rules": ["H-TEST"], "index": 0, "id": "w7"}]
 
 
 def test_hold_works_without_a_filter_entry(tmp_path):

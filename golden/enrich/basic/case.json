@@ -1,5 +1,6 @@
 {
   "description": "Precedence default source with a per-field override, null fallback, url dedupe and first N, one extra, non-ASCII and float layout.",
+  "filter_stub": null,
   "pipeline": {
     "source": "alpha",
     "source_limit_default": 3,
@@ -10,7 +11,8 @@
     "precedence": { "default": "source", "fields": { "title": "enrich" } },
     "label_field": "enrich",
     "label_values": { "merged": "merged", "missing": "missing", "extra": "extra" },
-    "encoding": "canonical-json-v1"
+    "encoding": "canonical-json-v1",
+    "gate": { "stage": "merged", "order": ["filter", "require_any", "contract"], "require_any": [], "require_rule": null }
   },
   "enrich_input": {
     "defaults": { "withDetails": true },

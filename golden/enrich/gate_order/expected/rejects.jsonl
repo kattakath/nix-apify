@@ -1,0 +1,3 @@
+{"id":"c1","index":0,"reason":"filter","rules":["H-TERM"],"side":"source"}
+{"id":"c2","index":1,"reason":"require_any","rules":["H-META"],"side":"source"}
+{"id":"c3","index":2,"reason":"schema:/rating","side":"source"}

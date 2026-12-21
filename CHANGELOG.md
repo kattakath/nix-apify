@@ -5,6 +5,34 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Compatibility event: `[enrich]` gating moves to the merged line** (operator ruling 2026-12-21). It is
+  a semantics change that external interpreters must mirror, and `profiles.v1` changes too.
+  - **Before:** the merge consumed per-side records that had already been filtered and held. A listing-only
+    source lost every row to a `[filter] require_any` hold (no url, then zero_urls, then 0 merged), and the
+    merged record, the one that ships, never passed the hook or the hold.
+  - **Source side:** map, drop, the filter hook and the contract, but NOT the hold. A condemned source row
+    derives no url and triggers no paid run.
+  - **Enrich side:** map, drop and the contract only.
+  - **Every merged, missing and extra line** then passes the filter hook, the `require_any` hold and the
+    contract, in that order. A reject keeps its line's side; its reasons are `filter` (the hook's rules),
+    `require_any` (rules `[require_rule]`) and `schema:<ptr>`.
+  - **`schema:<ptr>`:** the smallest instance location among all errors (ordering rule in the golden
+    README). It replaces the merged-path `schema`.
+  - **Hold fields** are checked against the union of the source and enrich maps.
+  - **Side outputs** go to `records-unheld/` (source) and `records-unfiltered/` (enrich), never beside
+    gated records.
+- **`profiles.v1`:** each `pipelines.<name>` entry gains a required
+  `gate: {stage: "merged", order: ["filter", "require_any", "contract"], require_any, require_rule}`.
+  The hook itself is not exported. The pipeline plan hash is unchanged: the gate runs after both paid runs.
+- **Plain `normalize` now runs the filter hook before the `require_any` hold.** The reject reasons for a
+  row that is both thin and hard-blocked change: it is now recorded under the hook's rule ids, not
+  `[require_rule]`. The hook is now also called for thin rows.
+- **Golden set:** three new cases (`gate_thin_source`, `gate_enrich_term`, `gate_order`). Every
+  `case.json` gains `pipeline.gate` and `filter_stub`. The `join_edges` expected rejects now carry
+  `schema:<ptr>`.
+
 ### Added
 
 - **Compatibility event — `profiles.v1` gains an optional `pipelines` key** (`schemas/profiles.v1.json`).

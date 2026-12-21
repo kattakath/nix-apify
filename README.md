@@ -134,7 +134,7 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify plan <slug> --in k=v` | offline | resolve input, project the worst-case cost, write a plan |
 | `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run and monthly caps |
 | `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl`, its run context (finish time) to `<run-id>.run.json` |
-| `nix-apify normalize [--no-filter] <run-id>` | offline | map, filter and validate the raw rows into records + rejects (an optional `[filter] require_any` hold rejects a row with none of the listed fields before the filter sees it); same raw + run context → same bytes; `--no-filter` skips the filter and the hold and writes to `records-unfiltered/` and `rejects-unfiltered/` (first output line `UNFILTERED`), never to `records/` |
+| `nix-apify normalize [--no-filter] <run-id>` | offline | map, filter and validate the raw rows into records + rejects (an optional `[filter] require_any` hold, after the filter, rejects a row with none of the listed fields); same raw + run context → same bytes; `--no-filter` skips the filter and the hold and writes to `records-unfiltered/` and `rejects-unfiltered/` (first output line `UNFILTERED`), never to `records/` |
 | `nix-apify refresh <slug>` | **paid** | plan, run, fetch and normalize in one step |
 | `nix-apify pipeline plan <name> --in k=v` | offline | `pipelines/<name>.toml`: plan the source run (knobs apply to it) and the enrich run at its worst case (N urls, N = the source's limit); each must fit its own cap; writes `plans/<hash>.pipeline.json` |
 | `nix-apify pipeline refresh <name>` | **paid** | `pipeline plan`, then `pipeline run`, in one step |

@@ -18,23 +18,37 @@ Rules (the ONE statement of them; the export and docs/enrich.md point here):
   field. The label field `enrich` is `merged`. A source record without a partner is kept as is, labelled
   `missing`; an enrich record without one, labelled `extra`. Nothing is invented.
 - Order. Merged and missing records in source order, then extra records in enrich order.
-- Validation. Every output record is checked against the record contract: a failure is rejected as
-  `schema` (no pointer: validators differ on which error comes first); a record with no canonical-json-v1
-  form as `encode`.
+- Gate. Every output line (merged, missing and extra alike) passes, in this order (the exported
+  `gate.order`): the consumer's filter hook (a rejection: `filter`, with the hook's rule ids); the
+  `require_any` hold, when the harness sets one (every listed field null, `""`, `[]` or `{}`; 0 and false
+  are values: `require_any`, rules `[require_rule]`); the record contract (`schema:<ptr>`, where <ptr> is
+  the JSON Pointer of the SMALLEST instance location among all the contract's errors, so any validator
+  that reports every error agrees: compared segment by segment, a prefix first, an array index before a
+  key, indices by number, keys by Unicode code point). The hook sees the line as it would ship, label included. The source
+  side ran the hook already (a condemned source row derives no url), but not the hold; the enrich side
+  ran neither. A line with no canonical-json-v1 form is rejected as `encode`.
 - Rejects. One object per rejected record: `reason`, `side` (`source`, `enrich`, or `merged` for a merged
-  record), `index` (its position in that side's records; a merged record uses its source index) and `id`
-  (the join value, when it is a string or a number). Order: source join rejects, then enrich join
-  rejects (each in file order), then the records rejected at output, in output order.
+  record), `index` (its position in that side's records; a merged record uses its source index), `id`
+  (the join value, when it is a string or a number), and `rules` (gate rejects only). Order: source join
+  rejects, then enrich join rejects (each in file order), then the records rejected at output, in output
+  order.
 """
 
 from __future__ import annotations
 
+import copy
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import jsonschema
 
 from nix_apify.canonical import CanonicalError, dumps
+from nix_apify.filter import _empty  # the hold's ONE emptiness rule
+
+# a line -> None (keep) or (reason, rule ids) (reject); the hook and the hold, in gate order
+Gate = Callable[[dict[str, Any]], tuple[str, list[str]] | None]
+GATE_ORDER = ("filter", "require_any", "contract")
 
 LABEL_FIELD = "enrich"
 MERGED, MISSING, EXTRA = "merged", "missing", "extra"
@@ -106,11 +120,40 @@ def _key(value: Any) -> str:
     return dumps(value)  # type-sensitive: 1 and "1" differ
 
 
-def _reject(reason: str, side: str, index: int, join_value: Any) -> dict[str, Any]:
+def _reject(
+    reason: str, side: str, index: int, join_value: Any, rules: list[str] | None = None
+) -> dict[str, Any]:
     entry: dict[str, Any] = {"reason": reason, "side": side, "index": index}
     if isinstance(join_value, str | int | float) and not isinstance(join_value, bool):
         entry["id"] = join_value
+    if rules is not None:
+        entry["rules"] = list(rules)
     return entry
+
+
+def gate_of(
+    hook: Callable[[dict[str, Any]], tuple[bool, list[str]]] | None,
+    require_any: list[str],
+    require_rule: str | None,
+) -> Gate:
+    """The merged-line gate: the hook ((keep, rules) of a copy of the line), then the hold."""
+
+    def gate(line: dict[str, Any]) -> tuple[str, list[str]] | None:
+        if hook is not None:
+            keep, rules = hook(copy.deepcopy(line))
+            if not keep:
+                return "filter", list(rules)
+        if require_any and all(_empty(line.get(f)) for f in require_any):
+            return "require_any", [require_rule] if require_rule else []
+        return None
+
+    return gate
+
+
+def _pointer(errors: list[jsonschema.ValidationError]) -> str:
+    """The smallest instance location among the errors, as a JSON Pointer (RFC 6901)."""
+    path = min((list(e.absolute_path) for e in errors), key=lambda p: [(isinstance(s, str), s) for s in p])
+    return "".join("/" + str(s).replace("~", "~0").replace("/", "~1") for s in path)
 
 
 def _index(records: list[dict[str, Any]], join: str, side: str, rejects: list[dict[str, Any]]):
@@ -144,7 +187,11 @@ def _pick(name: str, src: dict[str, Any], enr: dict[str, Any], rules: Rules) -> 
 
 
 def merge(
-    source: list[dict[str, Any]], enriched: list[dict[str, Any]], rules: Rules, contract: dict[str, Any]
+    source: list[dict[str, Any]],
+    enriched: list[dict[str, Any]],
+    rules: Rules,
+    contract: dict[str, Any],
+    gate: Gate | None = None,
 ) -> Merged:
     validator = jsonschema.Draft202012Validator(contract)
     rejects: list[dict[str, Any]] = []
@@ -157,8 +204,13 @@ def merge(
         out = {k: v for k, v in record.items() if k != LABEL_FIELD}
         out[LABEL_FIELD] = label
         join_value = out.get(rules.join)
-        if not validator.is_valid(out):
-            rejects.append(_reject("schema", side, index, join_value))
+        verdict = gate(out) if gate else None
+        if verdict:
+            rejects.append(_reject(verdict[0], side, index, join_value, verdict[1]))
+            return
+        errors = list(validator.iter_errors(out))
+        if errors:
+            rejects.append(_reject(f"schema:{_pointer(errors)}", side, index, join_value))
             return
         try:
             lines.append(dumps(out) + "\n")

@@ -1,5 +1,6 @@
 """Consumer record-filter hook: `module:function`, fail closed (exit 7); and the safety-metadata hold
-(`[filter] require_any`) that rejects a record before the filter sees it."""
+(`[filter] require_any`) that rejects a record the filter kept. Order on every gated line: filter hook ->
+hold -> contract (a pipeline gates its merged lines the same way)."""
 
 from __future__ import annotations
 

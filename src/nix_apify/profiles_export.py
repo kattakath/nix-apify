@@ -21,7 +21,7 @@ from typing import Any
 
 from nix_apify.config import Harness, schema_path
 from nix_apify.errors import EXIT_USAGE, HarnessError
-from nix_apify.pipeline import exported, load_pipeline, pipeline_names
+from nix_apify.pipeline import exported, gate_export, load_pipeline, pipeline_names
 from nix_apify.pricing import COMPUTE
 from nix_apify.profile import Lock, Profile, load_contract, load_lock, profile_slugs, validate_profile
 from nix_apify.schema_errors import violations
@@ -117,7 +117,10 @@ def build(root: Path, harness: Harness, commit: str) -> dict[str, Any]:
     }
     names = pipeline_names(root)
     if names:  # optional key: a consumer without pipelines/ exports exactly as before
-        doc["pipelines"] = {name: exported(load_pipeline(root, name, harness.knobs)) for name in names}
+        gate = gate_export(harness)
+        doc["pipelines"] = {
+            name: {**exported(load_pipeline(root, name, harness.knobs)), "gate": gate} for name in names
+        }
         unbounded = sorted(
             name for name, entry in doc["pipelines"].items() if entry["source_limit_default"] is None
         )

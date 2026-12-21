@@ -25,7 +25,7 @@ from nix_apify.pipeline import (
     make_pipeline_plan,
     write_pipeline_plan,
 )
-from nix_apify.pipeline_run import PipelineResult, refresh_pipeline, run_pipeline
+from nix_apify.pipeline_run import PipelineResult, preflight_pipeline, refresh_pipeline, run_pipeline
 from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile, profile_slugs, rewrite_lock, validate_profile
 from nix_apify.profile_add import add as profile_add
@@ -739,8 +739,7 @@ def cmd_pipeline(args: argparse.Namespace) -> int:
     else:
         name = args.name
     p = load_pipeline(root, name, harness.knobs)
-    for profile in (p.source, p.enrich):
-        preflight(harness, profile)  # before the plan file, the ledger lock and every request
+    preflight_pipeline(harness, p)  # before the plan file, the ledger lock and every request
     if args.pipeline_command == "plan":
         pp = make_pipeline_plan(p, _knobs(args.knobs), harness.knobs)
         return _emit(args, *_pipeline_plan_summary(pp, write_pipeline_plan(state, pp)))

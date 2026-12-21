@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from nix_apify.canonical import CanonicalError, dumps
-from nix_apify.enrich import derive_urls, enrich_input, merge, rules_of
+from nix_apify.enrich import derive_urls, enrich_input, gate_of, merge, rules_of
 
 GOLDEN = Path(__file__).resolve().parent.parent / "golden" / "enrich"
 CASES = sorted(p.name for p in GOLDEN.iterdir() if p.is_dir())
@@ -17,7 +17,34 @@ def _jsonl(path: Path) -> list:
 
 
 def test_the_golden_set_has_its_cases():
-    assert CASES == ["basic", "encoding", "join_edges", "request_no_limit", "zero_urls"]
+    assert CASES == [
+        "basic",
+        "encoding",
+        "gate_enrich_term",
+        "gate_order",
+        "gate_thin_source",
+        "join_edges",
+        "request_no_limit",
+        "zero_urls",
+    ]
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list | dict):
+        for x in value.values() if isinstance(value, dict) else value:
+            yield from _strings(x)
+
+
+def stub_hook(stub):
+    """The golden stand-in for the consumer's filter hook (README: `filter_stub`)."""
+
+    def hook(line):
+        hit = any(t in s for s in _strings(line) for t in stub["deny_terms"])
+        return (not hit, [stub["rule"]] if hit else [])
+
+    return hook
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -37,7 +64,9 @@ def test_golden_case_byte_for_byte(name):
     assert dumps(inp) + "\n" == (expected / "enrich_run_input.json").read_text(encoding="utf-8")
     if not urls:
         assert enriched == []  # no url: no enrich run, so no enrich records
-    out = merge(source, enriched, rules, case["contract"])
+    g, stub = case["pipeline"]["gate"], case["filter_stub"]
+    gate = gate_of(stub_hook(stub) if stub else None, g["require_any"], g["require_rule"])
+    out = merge(source, enriched, rules, case["contract"], gate)
     assert "".join(out.lines) == (expected / "merged.jsonl").read_text(encoding="utf-8")
     assert "".join(out.rejects) == (expected / "rejects.jsonl").read_text(encoding="utf-8")
 

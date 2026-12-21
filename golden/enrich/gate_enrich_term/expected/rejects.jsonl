@@ -1,0 +1,2 @@
+{"id":"b1","index":0,"reason":"filter","rules":["H-TERM"],"side":"merged"}
+{"id":"b8","index":2,"reason":"filter","rules":["H-TERM"],"side":"enrich"}

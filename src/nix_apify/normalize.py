@@ -14,7 +14,7 @@ from typing import Any
 import jsonschema
 
 from nix_apify.errors import EXIT_USAGE, HarnessError
-from nix_apify.filter import held, preflight
+from nix_apify.filter import held, preflight, preflight_filter
 from nix_apify.ledger import validate_run_id
 from nix_apify.profile import load_contract, load_profile
 from nix_apify.transforms import RunContext, TransformError, apply, delete_path, iso_utc
@@ -136,20 +136,28 @@ def normalize(
     out_dir: Path | None = None,
     run_id: str | None = None,
     filtered: bool = True,
+    hold: bool = True,
 ) -> NormalizeResult:
     """`run` carries the run's id and finish time: `@run.*`, `@actor.*` and `relative_ago`'s base. The same
     raw rows and run give byte-identical records and rejects, whatever the wall clock says.
     `filtered=False` skips the `[filter]` hook and the `require_any` hold (no preflight, no import, no call) and
-    writes to `records-unfiltered/` and `rejects-unfiltered/`, so ungated rows never sit beside gated ones."""
+    writes to `records-unfiltered/` and `rejects-unfiltered/`, so ungated rows never sit beside gated ones.
+    `hold=False` (a pipeline side: the hold runs on the merged line) runs the filter hook but not the
+    `require_any` hold, and writes to `records-unheld/` and `rejects-unheld/` for the same reason."""
     raw_path = Path(raw_path)
     run_id = run_id or raw_path.stem
     out_dir = Path(out_dir) if out_dir is not None else harness.data_root()
-    suffix = "" if filtered else "-unfiltered"
+    suffix = "" if filtered and hold else "-unfiltered" if not filtered else "-unheld"
     records_path = out_dir / f"records{suffix}" / profile.record / profile.slug / f"{run_id}.jsonl"
     rejects_path = out_dir / f"rejects{suffix}" / profile.record / profile.slug / f"{run_id}.jsonl"
 
     # before any row is read or anything published; --no-filter never loads the filter
-    flt = preflight(harness, profile) if filtered else None
+    if not filtered:
+        flt = None
+    elif hold:
+        flt = preflight(harness, profile)
+    else:
+        flt = preflight_filter(harness)
     try:
         jsonschema.Draft202012Validator.check_schema(contract)
     except jsonschema.SchemaError:
@@ -187,16 +195,16 @@ def normalize(
         if failed:
             reject(i, f"transform:{failed}", [], record)
             continue
-        if filtered and held(
-            record, harness
-        ):  # no safety metadata at all: rejected like a filter rule, filter not called
-            reject(i, "filter", [harness.require_rule], record)
-            continue
+        # gate order: filter hook -> require_any hold -> contract (the hook first, so a thin row that also
+        # trips a safety rule is recorded under that rule's ids, not only the hold's)
         if flt:
             decision = flt(copy.deepcopy(record))  # raises HarnessError(7): nothing published
             if not decision.keep:
                 reject(i, "filter", list(decision.rules), record)
                 continue
+        if filtered and hold and held(record, harness):  # no safety metadata at all: rejected like a rule
+            reject(i, "filter", [harness.require_rule], record)
+            continue
         errs = sorted(validator.iter_errors(record), key=lambda e: list(e.absolute_path))
         if errs:
             reject(i, f"schema:{_pointer(errs[0])}", [], record)
@@ -215,7 +223,9 @@ def normalize(
     return NormalizeResult(len(records), counts, records_path, rejects_path, filtered)
 
 
-def normalize_run(harness, root: Path, run_id: str, *, filtered: bool = True) -> NormalizeResult:
+def normalize_run(
+    harness, root: Path, run_id: str, *, filtered: bool = True, hold: bool = True
+) -> NormalizeResult:
     """Locate the run's raw file under $DATA/raw/*/, load its profile + record contract, normalize."""
     validate_run_id(run_id)
     matches = sorted(harness.data_root().glob(f"raw/*/{run_id}.jsonl"))
@@ -225,4 +235,4 @@ def normalize_run(harness, root: Path, run_id: str, *, filtered: bool = True) ->
     profile = load_profile(root / "actors" / f"{raw.parent.name}.toml")
     contract = load_contract(root, profile.record)
     run = read_run_context(raw, run_id, profile.slug)
-    return normalize(raw, profile, harness, contract, run=run, run_id=run_id, filtered=filtered)
+    return normalize(raw, profile, harness, contract, run=run, run_id=run_id, filtered=filtered, hold=hold)

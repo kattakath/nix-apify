@@ -17,7 +17,16 @@ from pathlib import Path
 from typing import Any
 
 from nix_apify import canonical
-from nix_apify.enrich import ENCODING, ENRICH, LABEL_FIELD, LABEL_VALUES, SOURCE, Rules, enrich_input
+from nix_apify.enrich import (
+    ENCODING,
+    ENRICH,
+    GATE_ORDER,
+    LABEL_FIELD,
+    LABEL_VALUES,
+    SOURCE,
+    Rules,
+    enrich_input,
+)
 from nix_apify.errors import EXIT_COST, EXIT_USAGE, HarnessError
 from nix_apify.plan import (
     Plan,
@@ -149,6 +158,18 @@ def source_limit_default(p: Pipeline) -> int | None:
         return _resolve_limit(p.source, p.source_lock, p.source.aliases["limit"], {})
     except HarnessError:
         return None
+
+
+def gate_export(harness: Any) -> dict[str, Any]:
+    """profiles.v1 `pipelines.<name>.gate`: where and in what order the merged line is gated, and the hold
+    an interpreter must mirror. The filter hook itself is consumer code and is not exported. Not part of
+    the pipeline hash: a hold change never invalidates a plan (the gate runs after both paid runs)."""
+    return {
+        "stage": "merged",
+        "order": list(GATE_ORDER),
+        "require_any": list(harness.require_any),
+        "require_rule": harness.require_rule,
+    }
 
 
 def exported(p: Pipeline) -> dict[str, Any]:

@@ -77,7 +77,7 @@
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["source", "source_limit_default", "enrich", "url_field", "url_item", "join", "precedence", "label_field", "label_values", "encoding"],
+        "required": ["source", "source_limit_default", "enrich", "url_field", "url_item", "join", "precedence", "label_field", "label_values", "encoding", "gate"],
         "properties": {
           "source": {"description": "The source profile's slug (a key of profiles).", "type": "string", "minLength": 1},
           "source_limit_default": {"description": "N, the most urls the enrich run gets, when the run passes no `limit` knob: the source plan's limit as `plan` resolves it (the source profile's input default for its limit alias, else the locked input schema's default). With a `limit` knob, N is that knob.", "type": "integer", "minimum": 1},
@@ -105,7 +105,19 @@
               "extra": {"type": "string", "minLength": 1}
             }
           },
-          "encoding": {"description": "The byte encoding of each output line.", "const": "canonical-json-v1"}
+          "encoding": {"description": "The byte encoding of each output line.", "const": "canonical-json-v1"},
+          "gate": {
+            "description": "Where and in what order output lines are gated. The source side ran the consumer's filter hook but not the hold (a condemned source row derives no url); the enrich side ran neither. Every merged, missing and extra line then passes `order`: the filter hook (reject reason `filter`, the hook's rule ids; the hook is consumer code and is not exported), the hold (reason `require_any`, rules [require_rule]: every `require_any` field null, \"\", [] or {}), the record contract (reason `schema:<ptr>`, the smallest instance location among its errors: segment by segment, a prefix first, an array index before a key, indices by number, keys by Unicode code point). A reject keeps its line's side.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stage", "order", "require_any", "require_rule"],
+            "properties": {
+              "stage": {"const": "merged"},
+              "order": {"const": ["filter", "require_any", "contract"]},
+              "require_any": {"description": "The hold's fields; empty: no hold.", "type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+              "require_rule": {"description": "The hold's rule id; null exactly when require_any is empty.", "type": ["string", "null"]}
+            }
+          }
         }
       }
     }

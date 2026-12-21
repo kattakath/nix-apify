@@ -1,0 +1,87 @@
+{
+  "description": "A hard-tier term that arrives only in the enrich side's tags rejects the merged line (side merged, reason filter); the same term on an extra rejects it on side enrich; the hook sees nested strings.",
+  "filter_stub": {
+    "rule": "H-TERM",
+    "deny_terms": [
+      "forbidden"
+    ]
+  },
+  "pipeline": {
+    "source": "alpha",
+    "source_limit_default": 10,
+    "enrich": "beta",
+    "url_field": "url",
+    "url_item": "string",
+    "join": "id",
+    "precedence": {
+      "default": "source",
+      "fields": {
+        "tags": "enrich"
+      }
+    },
+    "label_field": "enrich",
+    "label_values": {
+      "merged": "merged",
+      "missing": "missing",
+      "extra": "extra"
+    },
+    "encoding": "canonical-json-v1",
+    "gate": {
+      "stage": "merged",
+      "order": [
+        "filter",
+        "require_any",
+        "contract"
+      ],
+      "require_any": [
+        "tags",
+        "rating"
+      ],
+      "require_rule": "H-META"
+    }
+  },
+  "enrich_input": {
+    "defaults": {},
+    "aliases": {
+      "urls": "startUrls"
+    }
+  },
+  "contract": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "title"
+    ],
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "tags": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "rating": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "enrich": {
+        "enum": [
+          "merged",
+          "missing",
+          "extra"
+        ]
+      }
+    }
+  }
+}

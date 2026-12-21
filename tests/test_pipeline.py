@@ -11,6 +11,7 @@ from nix_apify.errors import EXIT_COST, EXIT_USAGE, HarnessError
 from nix_apify.pipeline import (
     enrich_plan,
     exported,
+    gate_export,
     load_pipeline,
     load_pipeline_plan,
     make_pipeline_plan,
@@ -183,9 +184,13 @@ def test_a_source_plan_with_no_limit_refused_exit_3(monkeypatch):
 
 def test_golden_cases_use_the_exported_pipeline_shape():
     # golden/enrich/*/case.json carries the pipeline exactly as `profiles export` writes it
-    shape = exported(_load(EXAMPLE))
+    shape = {**exported(_load(EXAMPLE)), "gate": gate_export(load_harness(EXAMPLE / "harness.toml"))}
     fixed = ("label_field", "label_values", "encoding")
     for case in sorted((ROOT / "golden" / "enrich").glob("*/case.json")):
         pipeline = json.loads(case.read_text())["pipeline"]
         assert set(pipeline) == set(shape), case.parent.name
         assert {k: pipeline[k] for k in fixed} == {k: shape[k] for k in fixed}
+        assert set(pipeline["gate"]) == set(shape["gate"])
+        assert {k: pipeline["gate"][k] for k in ("stage", "order")} == {
+            k: shape["gate"][k] for k in ("stage", "order")
+        }

@@ -315,6 +315,12 @@ def test_export_carries_each_pipeline_self_contained(consumer, capsys):
             "label_field": "enrich",
             "label_values": {"merged": "merged", "missing": "missing", "extra": "extra"},
             "encoding": "canonical-json-v1",
+            "gate": {  # the example harness sets no hold
+                "stage": "merged",
+                "order": ["filter", "require_any", "contract"],
+                "require_any": [],
+                "require_rule": None,
+            },
         }
     }
     # the enrich input rules an interpreter needs live in the enrich profile's own entry
