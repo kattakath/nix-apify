@@ -56,8 +56,11 @@ All notable changes to nix-apify are recorded here. The format follows
   schema's prose (titles, descriptions, examples, prefills, enum titles, editor hints, text defaults),
   which can name real people. `input_schema` keeps only its validation core: validation keywords and their
   subschemas, field names, enum values, and a `default` only when it is a number or a boolean. It accepts
-  and rejects the same inputs as the full schema (unknown keywords are ignored by the validator), unless
-  a `$ref` points into a dropped part of the schema (Apify input schemas rarely use `$ref`). `input_schema_sha256` is still the hash of the
+  and rejects the same inputs as the full schema (unknown keywords are ignored by the validator). A local
+  `$ref`/`$dynamicRef` (`#/...`) whose target the allowlist would drop (a custom container such as
+  `#/x-shared/name`) keeps that target at the same pointer, itself scrubbed, and chained references are
+  followed; a reference to something that is not a schema (an example value, or nothing) is refused with
+  exit 2 naming the reference's JSON pointer, never a value (`profile add` and `--rewrite-lock` alike). `input_schema_sha256` is still the hash of the
   FULL upstream schema, so `profile check` drift is unchanged. Locks gain a required `"lock_version": 2`;
   `schemas/actor-lock.v2.json` is the new contract (v1 stays shipped, for the migration).
 - **Migration:** a v1 lock now exits 2 with `run profile check --rewrite-lock <slug>`. That flag rewrites

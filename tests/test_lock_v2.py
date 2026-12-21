@@ -112,6 +112,61 @@ def test_scrub_draft07_shapes():
     }
 
 
+def test_ref_into_defs_survives_the_scrub():
+    full = {
+        "type": "object",
+        "properties": {"q": {"$ref": "#/$defs/short", "description": "Jane"}},
+        "$defs": {"short": {"type": "string", "maxLength": 3, "title": "John"}},
+    }
+    kept = scrub_schema(full)
+    assert kept["$defs"]["short"] == {"type": "string", "maxLength": 3}
+    for inp in ({"q": "abc"}, {"q": "abcd"}, {"q": 1}):
+        assert jsonschema.Draft202012Validator(full).is_valid(inp) == jsonschema.Draft202012Validator(
+            kept
+        ).is_valid(inp)
+
+
+REF_ELSEWHERE = {
+    "type": "object",
+    "properties": {
+        "q": {"$ref": "#/x-shared/short"},
+        "r": {"$dynamicRef": "#/x-shared/chain"},
+    },
+    "x-shared": {
+        "short": {"type": "string", "maxLength": 3, "description": "Jane", "x-note": "John"},
+        "chain": {"$ref": "#/x-other/n"},
+    },
+    "x-other": {"n": {"type": "integer", "minimum": 1, "title": "Roe"}},
+}
+
+
+def test_ref_into_a_dropped_container_keeps_the_scrubbed_target():
+    kept = scrub_schema(REF_ELSEWHERE)
+    assert kept["x-shared"] == {"short": {"type": "string", "maxLength": 3}, "chain": {"$ref": "#/x-other/n"}}
+    assert kept["x-other"] == {"n": {"type": "integer", "minimum": 1}}  # a chained ref is followed too
+    assert not any(name in json.dumps(kept) for name in NAMES)
+    assert scrub_schema(kept) == kept  # still idempotent
+    for inp in ({"q": "abc"}, {"q": "abcd"}, {"r": 0}, {"r": 2}, {"r": "x"}):
+        assert jsonschema.Draft202012Validator(REF_ELSEWHERE).is_valid(
+            inp
+        ) == jsonschema.Draft202012Validator(kept).is_valid(inp)
+
+
+@pytest.mark.parametrize(
+    "ref, where",
+    [
+        ("#/properties/a/examples/0", "/properties/b/$ref"),  # a value, not a schema
+        ("#/nowhere/x", "/properties/b/$ref"),  # nothing there
+    ],
+)
+def test_ref_to_no_schema_is_refused_exit_2_naming_the_ref(ref, where):
+    full = {"properties": {"a": {"type": "string", "examples": ["Jane"]}, "b": {"$ref": ref}}}
+    with pytest.raises(HarnessError) as e:
+        scrub_schema(full)
+    assert e.value.code == EXIT_USAGE and where in e.value.msg
+    assert "Jane" not in e.value.msg
+
+
 INPUTS = [
     {},
     {"query": "x"},
