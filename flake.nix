@@ -367,7 +367,10 @@
                 exit 1
               }
               sed 's/^name: ci$/name: ci-mutated/' ${./templates/actor/.github/workflows/ci.yml} > mutated
-              if cmp -s core <(strip mutated); then
+              strip mutated > mutated-stripped
+              grep -qx 'name: ci-mutated' mutated-stripped \
+                || { echo "actor-template-ci-drift: the self-test mutation did not apply" >&2; exit 1; }
+              if cmp -s core mutated-stripped; then
                 echo "actor-template-ci-drift: a mutated copy passed" >&2; exit 1
               fi
               touch "$out"
