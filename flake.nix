@@ -352,6 +352,27 @@
               touch "$out"
             '';
 
+            # GOES RED WHEN: templates/actor/.github/workflows/ci.yml differs from the core's
+            # .github/workflows/ci.yml outside its header comment block (the first contiguous run of `#`
+            # lines; line 1, `name: ci`, precedes it), or a copy with one body line changed passes. The
+            # core's file is the one source; Dependabot bumps it, and this check carries the bump over.
+            actor-template-ci-drift = pkgs.runCommandLocal "actor-template-ci-drift" { } ''
+              strip() { awk 'h == 0 && /^#/ { h = 1 } h == 1 && /^#/ { next } h == 1 { h = 2 } { print }' "$1"; }
+              strip ${./.github/workflows/ci.yml} > core
+              strip ${./templates/actor/.github/workflows/ci.yml} > template
+              grep -q '^jobs:' core || { echo "actor-template-ci-drift: the stripped core ci.yml has no jobs" >&2; exit 1; }
+              cmp -s core template || {
+                echo "actor-template-ci-drift: templates/actor/.github/workflows/ci.yml differs from the core's" >&2
+                diff core template >&2 || true
+                exit 1
+              }
+              sed 's/^name: ci$/name: ci-mutated/' ${./templates/actor/.github/workflows/ci.yml} > mutated
+              if cmp -s core <(strip mutated); then
+                echo "actor-template-ci-drift: a mutated copy passed" >&2; exit 1
+              fi
+              touch "$out"
+            '';
+
             template-wiring =
               wiring "template-wiring" (builtins.readFile ./templates/consumer/flake.nix)
                 template;
