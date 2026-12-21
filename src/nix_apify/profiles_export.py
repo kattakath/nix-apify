@@ -3,7 +3,8 @@
 An external consumer's interpreter reads it, so the schema (schemas/profiles.v1.json) is the contract and
 the document is validated against it before anything is written. The cost block is computed exactly as
 plan/cost use it: the cap from the profile; price tier, start fee and event prices from the lock. A compute
-profile (pricing_model COMPUTE) has no per-event prices: tier COMPUTE, start 0, no events.
+profile (pricing_model COMPUTE) has no per-event prices: tier COMPUTE, start 0, no events, plus its
+memory_mbytes and timeout_secs (from the profile) and compute_unit_usd (from the lock).
 
 Deterministic (sorted keys, indent 2, trailing newline), atomic (temp file + os.replace), and tied to the
 consumer's git HEAD, so a dirty tree is refused unless asked for.
@@ -62,6 +63,11 @@ def _cost(profile: Profile, lock: Lock) -> dict[str, Any]:
             "price_tier": COMPUTE,
             "start_usd": 0.0,
             "events": {},
+            # the size every run sends and the locked $/CU: an interpreter can reproduce the projection
+            # (cost.projected_max) and send the only server-side bound
+            "memory_mbytes": profile.memory_mbytes,
+            "timeout_secs": profile.timeout_secs,
+            "compute_unit_usd": lock.compute_unit_usd,
         }
     return {
         "cap_usd_per_run": profile.cap_usd_per_run,

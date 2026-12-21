@@ -122,7 +122,42 @@ def test_export_compute_profile_has_a_compute_tier_and_no_events(consumer, capsy
     doc = exported(consumer, capsys)
     jsonschema.Draft202012Validator(SCHEMA).validate(doc)
     cost = doc["profiles"]["own-widget"]["cost"]
-    assert cost == {"cap_usd_per_run": 0.1, "price_tier": "COMPUTE", "start_usd": 0.0, "events": {}}
+    assert cost == {
+        "cap_usd_per_run": 0.1,
+        "price_tier": "COMPUTE",
+        "start_usd": 0.0,
+        "events": {},
+        "memory_mbytes": 1024,
+        "timeout_secs": 600,
+        "compute_unit_usd": 0.4,
+    }
+    # an interpreter reproduces the core's projection from the export alone: memory_GB x timeout_h x $/CU
+    # (the core rounds UP at 5 dp)
+    gb_h = Decimal(cost["memory_mbytes"]) / 1024 * Decimal(cost["timeout_secs"]) / 3600
+    raw = gb_h * Decimal(str(cost["compute_unit_usd"]))
+    profile = load_profile(consumer / "actors" / "own-widget.toml")
+    core = projected_max(profile, load_lock(consumer / "actors" / "own-widget.lock.json"), 0)
+    assert float(raw.quantize(Decimal("0.00001"), rounding=ROUND_CEILING)) == core == 0.06667
+
+
+@pytest.mark.parametrize("drop", ["memory_mbytes", "timeout_secs", "compute_unit_usd"])
+def test_schema_requires_the_compute_size_for_a_compute_tier(drop):
+    cost = {"cap_usd_per_run": 0.1, "price_tier": "COMPUTE", "start_usd": 0.0, "events": {}}
+    cost |= {"memory_mbytes": 1024, "timeout_secs": 600, "compute_unit_usd": 0.4}
+    cost_schema = SCHEMA["properties"]["profiles"]["additionalProperties"]["properties"]["cost"]
+    jsonschema.Draft202012Validator(cost_schema).validate(cost)
+    del cost[drop]
+    assert not jsonschema.Draft202012Validator(cost_schema).is_valid(cost)
+
+
+def test_schema_refuses_the_compute_size_on_a_ppe_tier():
+    cost = {"cap_usd_per_run": 0.5, "price_tier": "FLAT", "start_usd": 0.0, "events": {}}
+    cost_schema = SCHEMA["properties"]["profiles"]["additionalProperties"]["properties"]["cost"]
+    jsonschema.Draft202012Validator(cost_schema).validate(cost)
+    for field, value in (("memory_mbytes", 1024), ("timeout_secs", 600), ("compute_unit_usd", 0.4)):
+        assert not jsonschema.Draft202012Validator(cost_schema).is_valid({**cost, field: value})
+    bad = {**cost, "price_tier": "COMPUTE", "memory_mbytes": 64, "timeout_secs": 0, "compute_unit_usd": -1}
+    assert not jsonschema.Draft202012Validator(cost_schema).is_valid(bad)
 
 
 def test_mixed_record_contracts_exit_2_naming_the_slugs(consumer, capsys):

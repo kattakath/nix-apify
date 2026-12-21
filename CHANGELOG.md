@@ -35,3 +35,9 @@ All notable changes to nix-apify are recorded here. The format follows
 
 - `transforms.py`'s map grammar is a `profiles.v1` compatibility surface: any grammar change is a
   compatibility event for external interpreters.
+- **`profiles.v1` compatibility event (before any external pin):** a profile whose `cost.price_tier` is
+  `COMPUTE` (your own Actor) now also carries `cost.memory_mbytes` (integer >= 128), `cost.timeout_secs`
+  (integer >= 1) and `cost.compute_unit_usd` (number >= 0), required by the schema for that tier and
+  refused for every other tier. The projection is `memory_mbytes / 1024 x timeout_secs / 3600 x
+  compute_unit_usd`, rounded UP at 5 dp (the core's own); an interpreter that starts a run sends
+  `memory` and `timeout` as the only server-side bound. A document without them no longer validates.
