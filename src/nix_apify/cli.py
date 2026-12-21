@@ -30,6 +30,7 @@ from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile, profile_slugs, rewrite_lock, validate_profile
 from nix_apify.profile_add import add as profile_add
 from nix_apify.profile_add import check as profile_check
+from nix_apify.profile_add import repin as profile_repin
 from nix_apify.runner import (
     fetch,
     reconcile,
@@ -162,6 +163,21 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         "drift hash included; then check as usual",
     )
     pc.add_argument("--json", action="store_true")
+    pr = pfs.add_parser(
+        "repin",
+        help="re-pin a pay-per-event profile to another build, reading the Actor live (read-only): rewrites "
+        "the lock (build, prices and tier, scrubbed input schema, hashes, locked_at) and only the profile's "
+        "`build` line, never its map, aliases or defaults; prints what changed, field by field (non-PPE or "
+        "an Actor you own: exit 4; the name now another Actor: exit 5). `--build` with the lock's own build "
+        "refreshes a lock scrubbed by an older nix-apify (reported as `input_schema (core)`)",
+    )
+    pr.add_argument("slug")
+    which = pr.add_mutually_exclusive_group()
+    which.add_argument("--build", metavar="N.N.N", help="a SUCCEEDED build of the Actor, by number")
+    which.add_argument(
+        "--latest", action="store_true", help="the Actor's `latest` tagged build (the default)"
+    )
+    pr.add_argument("--json", action="store_true")
     pv = pfs.add_parser(
         "validate",
         help="offline: profile + lock load and agree, aliases are declared knobs, the record contract "
@@ -552,6 +568,13 @@ def cmd_profile(args: argparse.Namespace) -> int:
                 if rewrite_lock(lock_path):
                     print(f"rewrote {lock_path.name} (actor-lock.v{LOCK_VERSION})", file=sys.stderr)
     api = _api(harness)
+    if args.profile_command == "repin":
+        res = profile_repin(_slug(args.slug), actors, api, build=args.build)
+        changes = [{"field": c.field, "old": c.old, "new": c.new} for c in res.changes]
+        summary = {"slug": res.slug, "build": res.build, "written": res.written, "changes": changes}
+        lines = [f"{res.slug}: build {res.build}: " + ("re-pinned" if res.written else "nothing changed")]
+        lines += [f"  {c['field']}: {json.dumps(c['old'])} -> {json.dumps(c['new'])}" for c in changes]
+        return _emit(args, summary, lines)
     if args.profile_command == "add":
         toml_path, lock_path = profile_add(
             args.actor, actors, harness.knobs, api, mode=args.mode, compute_unit_usd=harness.compute_unit_usd

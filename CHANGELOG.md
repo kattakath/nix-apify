@@ -42,9 +42,49 @@ All notable changes to nix-apify are recorded here. The format follows
 - **Golden set:** three new cases (`gate_thin_source`, `gate_enrich_term`, `gate_order`). Every
   `case.json` gains `pipeline.gate` and `filter_stub`. The `join_edges` expected rejects now carry
   `schema:<ptr>`.
+- **Lock format `actor-lock.v2` (migration required):** a lock no longer stores the upstream input
+  schema's prose (titles, descriptions, examples, prefills, enum titles, editor hints, text defaults),
+  which can name real people. `input_schema` keeps only its validation core: validation keywords and their
+  subschemas, field names, enum values, and a `default` only when it is a number or a boolean. It accepts
+  and rejects the same inputs as the full schema (unknown keywords are ignored by the validator). A local
+  `$ref`/`$dynamicRef` (`#/...`) whose target the allowlist would drop (a custom container such as
+  `#/x-shared/name`) keeps that target at the same pointer, itself scrubbed, and chained references are
+  followed; a reference to something that is not a schema (an example value, or nothing) is refused with
+  exit 2 naming the reference's JSON pointer, never a value (`profile add` and `--rewrite-lock` alike). `input_schema_sha256` is still the hash of the
+  FULL upstream schema, so `profile check` drift is unchanged. Locks gain a required `"lock_version": 2`;
+  `schemas/actor-lock.v2.json` is the new contract (v1 stays shipped, for the migration).
+- **Migration:** a v1 lock now exits 2 with `run profile check --rewrite-lock <slug>`. That flag rewrites
+  each named lock (or every lock) OFFLINE before the live check (no token needed for the rewrite):
+  scrub, set the version, keep every other field byte-for-byte in value; a second run changes nothing.
+  Validation strings stay verbatim (validation needs them): `enum` and `const` values, `pattern`,
+  `format`, `$id`/`$ref`/`$anchor`, and field names; scan the rewritten locks for them before committing.
+  The rewrite also writes the canonical key order (`profile add`'s), so a hand-edited lock shows a
+  whole-file diff. `--rewrite-lock` exits with the live check's code (2 without a token, 5 on drift)
+  even when the rewrite succeeded. A v2 lock whose `input_schema` is not already its own scrub is refused
+  too (exit 2, same message).
+- **Not a `profiles.v1` or map-grammar change:** `profiles export` never reads `input_schema`; its output
+  is byte-identical across the migration (tested). **Rollback is one-way:** an older core refuses a v2
+  lock (exit 2, unknown `lock_version`).
+- `actor publish-check` (and a `store`-intent `actor push`) also refuses personal-data field names in the
+  Actor's input schema (`.actor/input_schema.json` `properties`, at any depth), with the same normalised
+  denylist as the record contract; the problem names the file and JSON pointer only.
+- `actor-profile.v1` `record` and `actor-manifest.v1` `[contract] name` must be a plain file name,
+  `^[A-Za-z0-9][A-Za-z0-9._-]*$` (no separator, no leading dot, no space; a trailing newline is refused
+  too): the name becomes `records/<name>.json` and a directory under the data root. One rule
+  (`profile.RECORD_RE`) for both, pinned to both schemas by a test. A name outside it no longer loads (exit 2).
 
 ### Added
 
+- `profile repin <slug> [--build N.N.N | --latest]`: re-pins a pay-per-event profile to its Actor's
+  `latest` build (default) or a named SUCCEEDED build, reading the Actor live and read-only. It rewrites
+  the lock (build id and number, prices and tier, scrubbed input schema, schema hashes, `locked_at`) and
+  only the profile's `build` line; map, aliases and defaults are never touched. It prints a field-level
+  diff (`build_*`, `pricing_model`, `events.<name>`, tier and fees, schema hashes, `output_fields`, and
+  `input_schema (core)` by short hash when the kept scrubbed schema differs) and writes nothing when
+  nothing changed. `--build <the lock's own build>` thus refreshes a v2 lock scrubbed before the wire
+  `editor` was kept, leaving the profile untouched. It refuses what `profile add` refuses (non-PPE, an Actor you own:
+  exit 4), a name that now resolves to another Actor (exit 5), and a build whose prices no longer cover
+  the profile's events. Named builds come from `GET /acts/{id}/builds`.
 - **Compatibility event — `profiles.v1` gains an optional `pipelines` key** (`schemas/profiles.v1.json`).
   A consumer without `pipelines/` exports byte-identical documents; an interpreter that validates
   `profiles.v1` strictly against an older copy of the schema refuses a document that carries the key.
@@ -111,39 +151,6 @@ All notable changes to nix-apify are recorded here. The format follows
 - ISO-8601 output zero-pads years < 1000 on Linux (now matches macOS): one `iso_utc` helper formats
   explicitly instead of `strftime("%Y")`, which glibc does not pad. An output change on Linux only; the
   `iso8601` and `relative_ago` transforms, timestamps and month keys all use it.
-
-### Changed
-
-- **Lock format `actor-lock.v2` (migration required):** a lock no longer stores the upstream input
-  schema's prose (titles, descriptions, examples, prefills, enum titles, editor hints, text defaults),
-  which can name real people. `input_schema` keeps only its validation core: validation keywords and their
-  subschemas, field names, enum values, and a `default` only when it is a number or a boolean. It accepts
-  and rejects the same inputs as the full schema (unknown keywords are ignored by the validator). A local
-  `$ref`/`$dynamicRef` (`#/...`) whose target the allowlist would drop (a custom container such as
-  `#/x-shared/name`) keeps that target at the same pointer, itself scrubbed, and chained references are
-  followed; a reference to something that is not a schema (an example value, or nothing) is refused with
-  exit 2 naming the reference's JSON pointer, never a value (`profile add` and `--rewrite-lock` alike). `input_schema_sha256` is still the hash of the
-  FULL upstream schema, so `profile check` drift is unchanged. Locks gain a required `"lock_version": 2`;
-  `schemas/actor-lock.v2.json` is the new contract (v1 stays shipped, for the migration).
-- **Migration:** a v1 lock now exits 2 with `run profile check --rewrite-lock <slug>`. That flag rewrites
-  each named lock (or every lock) OFFLINE before the live check (no token needed for the rewrite):
-  scrub, set the version, keep every other field byte-for-byte in value; a second run changes nothing.
-  Validation strings stay verbatim (validation needs them): `enum` and `const` values, `pattern`,
-  `format`, `$id`/`$ref`/`$anchor`, and field names; scan the rewritten locks for them before committing.
-  The rewrite also writes the canonical key order (`profile add`'s), so a hand-edited lock shows a
-  whole-file diff. `--rewrite-lock` exits with the live check's code (2 without a token, 5 on drift)
-  even when the rewrite succeeded. A v2 lock whose `input_schema` is not already its own scrub is refused
-  too (exit 2, same message).
-- **Not a `profiles.v1` or map-grammar change:** `profiles export` never reads `input_schema`; its output
-  is byte-identical across the migration (tested). **Rollback is one-way:** an older core refuses a v2
-  lock (exit 2, unknown `lock_version`).
-- `actor publish-check` (and a `store`-intent `actor push`) also refuses personal-data field names in the
-  Actor's input schema (`.actor/input_schema.json` `properties`, at any depth), with the same normalised
-  denylist as the record contract; the problem names the file and JSON pointer only.
-- `actor-profile.v1` `record` and `actor-manifest.v1` `[contract] name` must be a plain file name,
-  `^[A-Za-z0-9][A-Za-z0-9._-]*$` (no separator, no leading dot, no space; a trailing newline is refused
-  too): the name becomes `records/<name>.json` and a directory under the data root. One rule
-  (`profile.RECORD_RE`) for both, pinned to both schemas by a test. A name outside it no longer loads (exit 2).
 
 ### Notes
 

@@ -19,7 +19,7 @@ from typing import Any
 
 from nix_apify import compute
 from nix_apify.api import ApifyApi, input_schema_of
-from nix_apify.errors import EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
+from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.pricing import (
     COMPUTE,
     FLAT,
@@ -31,7 +31,7 @@ from nix_apify.pricing import (
     resolve_events,
     start_fee,
 )
-from nix_apify.profile import Lock, load_lock, load_profile, lock_text, validate_against_lock
+from nix_apify.profile import Lock, _pinned, load_lock, load_profile, lock_text, validate_against_lock
 from nix_apify.runner import ts, utc_now
 from nix_apify.schema_scrub import LOCK_VERSION, scrub_schema
 
@@ -274,6 +274,33 @@ def _sizing(actor: dict[str, Any], cu: Decimal) -> _Sizing:
     return _Sizing(int(memory), timeout, str(cap))
 
 
+def _lock_of(
+    full_name: str,
+    actor: dict[str, Any],
+    build_number: str,
+    build_id: str,
+    build: dict[str, Any],
+    pricing: dict[str, Any],
+    now: datetime,
+) -> dict[str, Any]:
+    """The ONE lock layout (add writes it, repin rewrites it)."""
+    input_schema = input_schema_of(build)
+    dataset = _dataset_schema(build)
+    return {
+        "lock_version": LOCK_VERSION,
+        "actor_id": str(actor.get("id") or ""),
+        "actor": full_name,
+        "build_number": build_number,
+        "build_id": build_id,
+        **pricing,
+        "input_schema_sha256": _canonical_hash(input_schema),  # the FULL upstream schema: the drift check's
+        "output_schema_sha256": _canonical_hash(dataset),
+        "input_schema": scrub_schema(input_schema),  # its validation core only: upstream prose stays out
+        "output_fields": _output_fields(dataset),
+        "locked_at": ts(now),
+    }
+
+
 def add(
     full_name: str,
     actors_dir: Path,
@@ -309,22 +336,8 @@ def add(
         raise HarnessError(EXIT_FAILURE, f"{full_name}: no latest tagged build")
     build = api.build(str(tagged["buildId"]))
     input_schema = input_schema_of(build)
-    dataset = _dataset_schema(build)
-    fields = _output_fields(dataset)
-
-    lock = {
-        "lock_version": LOCK_VERSION,
-        "actor_id": str(actor.get("id") or ""),
-        "actor": full_name,
-        "build_number": str(tagged["buildNumber"]),
-        "build_id": str(tagged["buildId"]),
-        **pricing,
-        "input_schema_sha256": _canonical_hash(input_schema),  # the FULL upstream schema: the drift check's
-        "output_schema_sha256": _canonical_hash(dataset),
-        "input_schema": scrub_schema(input_schema),  # its validation core only: upstream prose stays out
-        "output_fields": fields,
-        "locked_at": ts(now),
-    }
+    lock = _lock_of(full_name, actor, str(tagged["buildNumber"]), str(tagged["buildId"]), build, pricing, now)
+    fields = lock["output_fields"]
     properties = input_schema.get("properties")
     aliases = _guess_aliases(knobs, set(properties) if isinstance(properties, dict) else set())
     toml_text = _render_toml(
@@ -412,3 +425,124 @@ def check(
         if live.start_fee != Decimal(str(lock.start_fee_usd)):
             changed.add("start_fee")
     return Drift(changed=[f for f in DRIFT_FIELDS if f in changed])
+
+
+# --- repin -----------------------------------------------------------------------------------
+# What a repin reports, in this order; events are reported one by one (`events.<name>`)
+REPIN_FIELDS = (
+    "build_number",
+    "build_id",
+    "pricing_model",
+    "events",
+    "price_tier",
+    "start_fee_usd",
+    "minimal_max_total_charge_usd",
+    "input_schema_sha256",
+    "output_schema_sha256",
+    "output_fields",
+)
+CORE_FIELD = "input_schema (core)"  # the scrubbed input schema the lock keeps
+_BUILD_LINE = re.compile(r'^(build\s*=\s*)"([^"\n]*)"', re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Change:
+    field: str
+    old: Any
+    new: Any
+
+
+@dataclass(frozen=True)
+class Repin:
+    slug: str
+    build: str
+    changes: list[Change]
+    written: bool
+
+
+def _diff(old: dict[str, Any], new: dict[str, Any]) -> list[Change]:
+    out: list[Change] = []
+    for name in REPIN_FIELDS:
+        if name == "events":
+            before, after = old.get("events") or {}, new.get("events") or {}
+            for event in sorted({*before, *after}):
+                if before.get(event) != after.get(event):
+                    out.append(Change(f"events.{event}", before.get(event), after.get(event)))
+        elif old.get(name) != new.get(name):
+            out.append(Change(name, old.get(name), new.get(name)))
+    if old.get("input_schema") != new.get("input_schema"):
+        # same upstream schema (or not), different kept core: e.g. a lock scrubbed before a keyword was kept.
+        # Reported by short hash: the core is schema text, not a value to print.
+        short = {k: _canonical_hash(d.get("input_schema"))[:12] for k, d in (("old", old), ("new", new))}
+        out.append(Change(CORE_FIELD, short["old"], short["new"]))
+    return out
+
+
+def _pick_build(actor: dict[str, Any], api: ApifyApi, build: str | None, name: str) -> tuple[str, str]:
+    """(build number, build id): the `latest` tag, or a named build that SUCCEEDED."""
+    if build is None:
+        tagged = (actor.get("taggedBuilds") or {}).get("latest")
+        if not isinstance(tagged, dict) or not tagged.get("buildId") or not tagged.get("buildNumber"):
+            raise HarnessError(EXIT_FAILURE, f"{name}: no latest tagged build")
+        return str(tagged["buildNumber"]), str(tagged["buildId"])
+    _pinned(build, "--build")
+    for item in api.iter_builds(str(actor.get("id") or "")):
+        if str(item.get("buildNumber")) == build:
+            if item.get("status") != "SUCCEEDED" or not item.get("id"):
+                raise HarnessError(
+                    EXIT_USAGE, f"{name}: build {build} is {item.get('status')}, not SUCCEEDED"
+                )
+            return build, str(item["id"])
+    raise HarnessError(EXIT_USAGE, f"{name}: no build {build}")
+
+
+def repin(
+    slug: str, actors_dir: Path, api: ApifyApi, now: datetime | None = None, *, build: str | None = None
+) -> Repin:
+    """Re-pin a pay-per-event profile to its Actor's latest build, or to `build` (N.N.N), reading the Actor
+    live (read-only). Rewrites the lock (build, prices and tier, scrubbed input schema, hashes, locked_at)
+    and ONLY the profile's `build` line; map, aliases and defaults are never touched. Refuses what `add`
+    refuses (exit 4), a name that now resolves to another Actor (5), and a lock whose new prices no longer
+    cover the profile's events. Nothing changed: nothing is written."""
+    now = now or utc_now()
+    actors_dir = Path(actors_dir)
+    toml_path, lock_path = actors_dir / f"{slug}.toml", actors_dir / f"{slug}.lock.json"
+    profile, lock = load_profile(toml_path), load_lock(lock_path)
+    if lock.pricing_model != PPE:
+        raise HarnessError(
+            EXIT_PRICING, f"{slug}: repin re-pins pay-per-event locks only (this one is {lock.pricing_model})"
+        )
+    actor = api.actor(lock.actor)
+    if actor.get("id") != lock.actor_id:
+        raise HarnessError(EXIT_DRIFT, f"{slug}: {lock.actor} now resolves to another Actor; add it afresh")
+    pricing = _ppe_pricing(lock.actor, actor, api.me(), now)
+    number, build_id = _pick_build(actor, api, build, lock.actor)
+    new = _lock_of(lock.actor, actor, number, build_id, api.build(build_id), pricing, now)
+    old = json.loads(lock_path.read_text(encoding="utf-8"))
+    changes = _diff(old, new)
+    if not changes:
+        return Repin(slug, number, [], written=False)
+
+    toml_text = toml_path.read_text(encoding="utf-8")
+    lines = _BUILD_LINE.findall(toml_text)
+    if len(lines) != 1 or lines[0][1] != profile.build:
+        raise HarnessError(EXIT_USAGE, f'{toml_path.name}: expected exactly one `build = "..."` line')
+    new_toml = _BUILD_LINE.sub(lambda m: f'{m.group(1)}"{number}"', toml_text, count=1)
+    toml_tmp = lock_tmp = None
+    try:
+        toml_tmp, lock_tmp = (
+            _tmp(actors_dir, new_toml, ".toml.tmp"),
+            _tmp(actors_dir, lock_text(new), ".json.tmp"),
+        )
+        validate_against_lock(
+            load_profile(Path(toml_tmp)), load_lock(Path(lock_tmp))
+        )  # both must still agree
+        os.replace(lock_tmp, lock_path)
+        lock_tmp = None
+        os.replace(toml_tmp, toml_path)
+        toml_tmp = None
+    finally:
+        for leftover in (toml_tmp, lock_tmp):
+            if leftover:
+                os.unlink(leftover)
+    return Repin(slug, number, changes, written=True)

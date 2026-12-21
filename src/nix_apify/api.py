@@ -155,6 +155,25 @@ class ApifyApi:
     def build(self, build_id: str) -> dict[str, Any]:
         return self._data("GET", f"/actor-builds/{_quote(build_id)}")
 
+    def iter_builds(self, actor_id: str, page_size: int = 1000) -> Iterator[dict[str, Any]]:
+        """An Actor's builds, newest first (`GET /acts/{id}/builds?desc=1`; docs.apify.com/api/v2/actors-builds-get
+        names the path /actors/{id}/builds, /acts is the alias every other call here uses)."""
+        offset = 0
+        while True:
+            data = self._data(
+                "GET",
+                f"/acts/{_quote(actor_id)}/builds",
+                query={"desc": "1", "offset": str(offset), "limit": str(page_size)},
+            )
+            items = data.get("items")
+            if not isinstance(items, list) or not items:
+                return
+            yield from (i for i in items if isinstance(i, dict))
+            offset += len(items)
+            total = data.get("total")
+            if isinstance(total, int) and offset >= total:
+                return
+
     def me(self) -> dict[str, Any]:
         """The token's user (`GET /users/me`): its `id` is matched against an Actor's `userId`. Read once per
         client, so once per process for the CLI (one client per command); kept in memory only, never on

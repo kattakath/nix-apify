@@ -26,6 +26,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 | `profile` | add a profile from a live Actor, check it for drift, or validate it offline |
 | `profile add` | write a draft profile and its lock from <owner/name> |
 | `profile check` | compare locks with the live Actors (exit 5 on drift) |
+| `profile repin` | re-pin a pay-per-event profile to another build, reading the Actor live (read-only): rewrites the lock (build, prices and tier, scrubbed input schema, hashes, locked_at) and only the profile's `build` line, never its map, aliases or defaults; prints what changed, field by field (non-PPE or an Actor you own: exit 4; the name now another Actor: exit 5). `--build` with the lock's own build refreshes a lock scrubbed by an older nix-apify (reported as `input_schema (core)`) |
 | `profile validate` | offline: profile + lock load and agree, aliases are declared knobs, the record contract exists and covers the map, [filter] require_any names mapped fields (exit 2, or 4/5, on the first invalid; every slug is reported) |
 | `profiles` | every profile and lock together: export them as one document |
 | `profiles export` | offline: write every profile and its lock as one profiles.v1 JSON document, validated against schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on a uncommitted changes under actors/, records/, pipelines/ or harness.toml unless --allow-dirty, mixed record contracts, an invalid profile or map line; or 4/5 as profile validate) |
@@ -167,6 +168,15 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 | `slug` | value |  |  |
 | `--json` | flag |  |  |
 | `--rewrite-lock` | flag |  | first migrate each lock to actor-lock.v2, offline: keep only the validation core of its input schema (no upstream titles, descriptions, examples or prefills) and keep every other field, the drift hash included; then check as usual |
+
+### `profile repin`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `slug` | value |  |  |
+| `--build` | value |  | a SUCCEEDED build of the Actor, by number |
+| `--json` | flag |  |  |
+| `--latest` | flag |  | the Actor's `latest` tagged build (the default) |
 
 ### `profile validate`
 
