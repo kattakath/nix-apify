@@ -358,10 +358,15 @@ def test_compute_cu_fall_runs(plan, profile, lock, tmp_path, monkeypatch, api, s
     assert _run(plan, profile, lock, harness, api, _ledger(harness)).status == "SUCCEEDED"
 
 
-def test_compute_actor_became_ppe_exit_5(plan, profile, lock, tmp_path, monkeypatch, api, stub_api):
-    _wire(stub_api, live=_live(model="PAY_PER_EVENT"))
-    err = _refused(plan, profile, lock, _harness(tmp_path, monkeypatch), api, stub_api, EXIT_DRIFT)
-    assert "re-lock" in err.msg
+def test_owned_actor_now_ppe_priced_still_runs_compute_capped(
+    plan, profile, lock, tmp_path, monkeypatch, api, stub_api
+):
+    # operator ruling 2026-12-21: an Actor you own runs in compute mode ALWAYS, whatever its pricing model
+    _wire(stub_api, live=_live(model="PAY_PER_EVENT"), usage=0.01)
+    harness = _harness(tmp_path, monkeypatch)
+    assert _run(plan, profile, lock, harness, api, _ledger(harness)).status == "SUCCEEDED"
+    (post,) = stub_api.calls("POST", POST_PATH)
+    assert post.query == {"build": "0.1.4", "memory": "1024", "timeout": "600"}
 
 
 def test_compute_actor_identity_or_owner_changed_exit_5(
@@ -506,11 +511,10 @@ def test_profile_add_compute_not_owner_exit_4_writes_nothing(api, stub_api, tmp_
     assert list(tmp_path.iterdir()) == []
 
 
-def test_profile_add_compute_refuses_a_ppe_actor(api, stub_api, tmp_path):
+def test_profile_add_compute_accepts_an_owned_ppe_priced_actor(api, stub_api, tmp_path):
     _wire_add(stub_api, live=_live(model="PAY_PER_EVENT"))
-    with pytest.raises(HarnessError) as e:
-        add(NAME, tmp_path, KNOBS, api, now=NOW, mode="compute", compute_unit_usd=0.4)
-    assert e.value.code == EXIT_PRICING
+    _, lock_path = add(NAME, tmp_path, KNOBS, api, now=NOW, mode="compute", compute_unit_usd=0.4)
+    assert json.loads(lock_path.read_text())["pricing_model"] == "COMPUTE"
 
 
 def test_profile_add_compute_without_cu_exit_2(api, stub_api, tmp_path):
@@ -542,7 +546,8 @@ def test_profile_check_reports_cu_drift(api, stub_api, tmp_path):
     stub_api._routes[("GET", ACTOR_PATH)] = []  # replace the actor reply (test_runner idiom)
     stub_api.register("GET", ACTOR_PATH, _live(model="PAY_PER_EVENT", user_id="someoneElse00001"))
     changed = check("own-widget", tmp_path, api, now=NOW, compute_unit_usd=0.4).changed
-    assert "pricing_model" in changed and "owner_user_id" in changed
+    # your own Actor turning PPE is no drift (owned = compute always); a new owner is
+    assert "pricing_model" not in changed and "owner_user_id" in changed
 
 
 def test_cli_profile_add_mode_compute(stub_api, tmp_path, monkeypatch, capsys):

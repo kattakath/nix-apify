@@ -26,16 +26,19 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   to record the charge once it lands. Ledgers written before this rule have no charged event counts:
   their finished runs count at the cap until one `ledger reconcile` in the current month.
 - **Pay-per-event only (for other people's Actors).** Any other pricing model, or platform usage billed to the user, is refused
-  (exit 4). A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
+  (exit 4). So is an Actor the token's user owns (exit 4, `use profile add --mode compute`), checked via
+  `GET /users/me` at `profile add` and before every pay-per-event run: your own Actor runs in compute mode
+  always. A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
   schemas, prices and minimum charge cap; `profile check` reports drift (exit 5), and every paid run
   re-checks the live Actor's id and prices before it starts.
 - **Your own Actors: a compute cap.** A run of an Actor the token's user owns is billed as compute,
-  where `maxTotalChargeUsd` does not bind. `profile add --mode compute <owner/name>` locks it (owner
+  where `maxTotalChargeUsd` does not bind, so it takes compute mode whatever its pricing model (pay-per-event
+  included). `profile add --mode compute <owner/name>` locks it (owner
   checked via `GET /users/me`, else exit 4) at `harness.toml [budget] compute_unit_usd` (declared by
   you; Apify's monthly usage endpoint reports it only optionally, for a month with usage; missing:
   exit 2). Every run sends `memory` and `timeout`, re-checked to be bounded (exit 2) and to fit the
   per-run cap (exit 3); the projection is memory GB x timeout h x $/CU. A run re-checks the owner,
-  refuses (exit 5) when the Actor turned pay-per-event or the declared $/CU rose above the lock's,
+  refuses (exit 5) when the owner changed or the declared $/CU rose above the lock's,
   and always counts at the larger of its cap and its highest settled charge. The only spend bound
   Apify itself enforces on compute is the account's `maxMonthlyUsageUsd` (set it); child runs an
   Actor starts with `Actor.call` outlive its timeout and are not in the ledger.
@@ -148,7 +151,7 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
 | 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
-| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own) |
+| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own; pay-per-event mode on one it owns) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |

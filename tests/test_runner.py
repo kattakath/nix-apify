@@ -31,6 +31,7 @@ RUN_ID = "wdgRun000000001"
 DATASET = "wdgDataset00001"
 TITLE = "FIXTURE-TITLE-ZZZ"
 ROW_ID = "ROW-ID-QQQ"
+STORE_OWNER = "wdgStoreOwner001"  # a third-party Store Actor's owner: never the stub's token user
 
 
 def _live_actor(result=0.002, detail=0.004, start=0.00005, model="PAY_PER_EVENT"):
@@ -42,6 +43,7 @@ def _live_actor(result=0.002, detail=0.004, start=0.00005, model="PAY_PER_EVENT"
     return {
         "data": {
             "id": "AbCdEfGh12345678",
+            "userId": STORE_OWNER,
             "defaultRunOptions": {"memoryMbytes": 1024},
             "pricingInfos": [
                 {
@@ -222,6 +224,29 @@ def test_price_rise_refuses_exit_5(plan, profile, lock, harness, api, ledger, st
     with pytest.raises(HarnessError) as e:
         _go(plan, profile, lock, harness, api, ledger)
     assert e.value.code == EXIT_DRIFT and "widget-detail" in e.value.msg
+    assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
+
+
+def test_ppe_run_of_your_own_actor_exit_4_zero_posts(plan, profile, lock, harness, api, ledger, stub_api):
+    # operator ruling 2026-12-21: an Actor you own runs in compute mode ALWAYS; its PPE cap may not bind
+    _wire(stub_api)
+    stub_api.register("GET", "/users/me", {"data": {"id": STORE_OWNER}})  # the token's user owns it now
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_PRICING and "use profile add --mode compute" in e.value.msg
+    assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
+    assert ledger.entries() == []
+
+
+@pytest.mark.parametrize("owner, me", [(None, "wdgUser00000002"), (STORE_OWNER, None), (7, 7)])
+def test_ppe_run_owner_check_fails_closed(plan, profile, lock, harness, api, ledger, stub_api, owner, me):
+    live = _live_actor()
+    live["data"]["userId"] = owner
+    _wire(stub_api, live=live)
+    stub_api.register("GET", "/users/me", {"data": {"id": me}})
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_PRICING
     assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
 
 

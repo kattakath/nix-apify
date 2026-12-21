@@ -124,6 +124,7 @@ def check_live_prices(api: ApifyApi, profile: Profile, lock: Lock, now: datetime
     # I4: prices are read by name but the run starts by id; both must name the same Actor
     if actor.get("id") != lock.actor_id:
         raise HarnessError(EXIT_DRIFT, f"{profile.slug}: actor identity changed since the lock (id differs)")
+    compute.check_not_owner(actor, api.me(), profile.slug)  # an Actor you own runs in compute mode only
     pricing = current_pricing(actor, now)
     if pricing is None or pricing.get("pricingModel") != PPE:
         raise HarnessError(EXIT_DRIFT, f"{profile.slug}: live pricing model is not {PPE}")
@@ -282,7 +283,7 @@ def run(
             compute.check_fits(
                 plan.memory_mbytes, plan.timeout_secs, float(lock.compute_unit_usd), plan.cap_usd, plan.slug
             )
-            compute.check_live(api, plan.slug, lock, harness.compute_unit_usd, now())
+            compute.check_live(api, plan.slug, lock, harness.compute_unit_usd)
             cap: dict[str, Any] = {"memory_mbytes": plan.memory_mbytes, "timeout_secs": plan.timeout_secs}
         else:
             check_live_prices(api, profile, lock, now())

@@ -110,8 +110,9 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         "--mode",
         choices=["ppe", "compute"],
         default="ppe",
-        help="ppe (default): a pay-per-event Actor; compute: your OWN Actor (owner == the token's user, "
-        "else exit 4), capped by memory x timeout x harness.toml [budget] compute_unit_usd (required, exit 2)",
+        help="ppe (default): a pay-per-event Actor you do not own (your own: exit 4); compute: your OWN "
+        "Actor, whatever its pricing (owner == the token's user, else exit 4), capped by memory x timeout x "
+        "harness.toml [budget] compute_unit_usd (required, exit 2)",
     )
     pa.add_argument("--json", action="store_true")
     pc = pfs.add_parser("check", help="compare locks with the live Actors (exit 5 on drift)")
