@@ -22,7 +22,15 @@ from nix_apify.errors import (
 from nix_apify.ledger import Ledger
 from nix_apify.plan import make_plan
 from nix_apify.profile import load_lock, load_profile
-from nix_apify.runner import fetch, reconcile, resolve_intent, revalidate_plan, run, settle_month
+from nix_apify.runner import (
+    check_live_prices,
+    fetch,
+    reconcile,
+    resolve_intent,
+    revalidate_plan,
+    run,
+    settle_month,
+)
 
 FIX = Path(__file__).parent / "fixtures" / "profiles"
 KNOBS = ["query", "limit", "urls"]
@@ -246,6 +254,15 @@ def test_ppe_run_of_your_own_actor_exit_4_zero_posts(plan, profile, lock, harnes
     assert e.value.code == EXIT_PRICING and "use profile add --mode compute" in e.value.msg
     assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
     assert ledger.entries() == []
+
+
+def test_two_ppe_live_checks_one_client_read_users_me_once(profile, lock, api, stub_api):
+    # issue #3: the owner check reads the token's user once per client (per process), not once per run
+    _wire(stub_api)
+    check_live_prices(api, profile, lock, NOW)
+    check_live_prices(api, profile, lock, NOW)
+    assert len(stub_api.calls("GET", "/acts/example~widget-finder")) == 2  # prices are re-read every time
+    assert len(stub_api.calls("GET", "/users/me")) == 1
 
 
 @pytest.mark.parametrize("owner, me", [(None, "wdgUser00000002"), (STORE_OWNER, None), (7, 7)])

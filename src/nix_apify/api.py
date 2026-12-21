@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import http.client
 import json
 import re
@@ -87,6 +88,7 @@ class ApifyApi:
         self._base = base.rstrip("/")
         self._sleep = sleep
         self._timeout = timeout
+        self._me: dict[str, Any] | None = None  # the token's user, read once per client (issue #3)
 
     # --- transport -------------------------------------------------------------------------
     def _request(
@@ -154,8 +156,12 @@ class ApifyApi:
         return self._data("GET", f"/actor-builds/{_quote(build_id)}")
 
     def me(self) -> dict[str, Any]:
-        """The token's user (`GET /users/me`): its `id` is matched against an Actor's `userId`."""
-        return self._data("GET", "/users/me")
+        """The token's user (`GET /users/me`): its `id` is matched against an Actor's `userId`. Read once per
+        client, so once per process for the CLI (one client per command); kept in memory only, never on
+        disk. A failed read is not kept: the next call asks again. Callers get a copy."""
+        if self._me is None:
+            self._me = self._data("GET", "/users/me")
+        return copy.deepcopy(self._me)
 
     def start_run(
         self,

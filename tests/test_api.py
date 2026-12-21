@@ -185,3 +185,28 @@ def test_api_base_rejects_bad_scheme_and_lookalikes():
         with pytest.raises(HarnessError) as ei:
             api_base_from_env({"NIX_APIFY_API_BASE": bad})
         assert ei.value.code == EXIT_USAGE and "NIX_APIFY_API_BASE" in ei.value.msg
+
+
+def test_me_read_once_per_client(stub_api):
+    # issue #3: the token's user is read once per process (one client per CLI command), never from disk
+    stub_api.register("GET", "/users/me", {"data": {"id": "u1"}})
+    api = make(stub_api)
+    assert api.me()["id"] == "u1" and api.me()["id"] == "u1"
+    assert len(stub_api.calls("GET", "/users/me")) == 1
+
+
+def test_me_failure_is_not_cached(stub_api):
+    stub_api.register("GET", "/users/me", {"error": {"type": "x", "message": "no"}}, status=401)
+    stub_api.register("GET", "/users/me", {"data": {"id": "u1"}})
+    api = make(stub_api)
+    with pytest.raises(HarnessError):
+        api.me()
+    assert api.me()["id"] == "u1"
+    assert len(stub_api.calls("GET", "/users/me")) == 2
+
+
+def test_me_cache_hands_out_copies(stub_api):
+    stub_api.register("GET", "/users/me", {"data": {"id": "u1"}})
+    api = make(stub_api)
+    api.me()["id"] = "tampered"
+    assert api.me()["id"] == "u1"

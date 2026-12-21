@@ -20,6 +20,10 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Fixed
 
+- The token's user (`GET /users/me`, the pay-per-event owner check) is read once per API client and kept
+  in memory only (never on disk); a failed read is not kept. The CLI already made one call per command, so
+  a single-run process is unchanged; a library caller that runs several times on one client now makes one
+  call (#3).
 - **Money:** `run`, `fetch` and `ledger reconcile` declared a pay-per-event charge settled from one
   post-run re-read once it covered its own counts. A consumer recorded $0.011 (`unsettled: false`) for a
   run Apify settled at $0.014 seconds later. A charge now counts only once **confirmed**: two terminal
