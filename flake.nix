@@ -135,6 +135,10 @@
           year = "2026";
           holder = "Ismail Kattakath";
         };
+        # templates/actor ships a copy of the core ci.yml that actor-template-ci-drift holds byte-equal,
+        # so the same grouped PR must bump both. A non-root directory is scanned as-is for *.yml
+        # (dependabot-core github_actions file_fetcher.rb: `workflows_dir = "."`), hence the full path.
+        dependabot.githubActions.directories = [ "/templates/actor/.github/workflows" ];
       };
 
       flake = {
