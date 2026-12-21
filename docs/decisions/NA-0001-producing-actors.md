@@ -36,7 +36,7 @@ default.
 |---|---|
 | Store publishing is allowed only for **generic** Actors, and only behind `actor publish-check`. | The manifest must declare `generic = true` and `target_sites = []`; the check also needs the README sections, `[publish] intent = "store"`, and every charged event priced. |
 | Adult-domain Actors are **never publishable**. | scrape-harness `lib.adultVocab`, scanned over the tracked tree by `actor push-check`. |
-| Actors that extract per-site personal data are **never publishable**. | The personal-data field-name denylist on the record contract, plus the `generic` / `target_sites` attestation. |
+| Actors that extract per-site personal data are **never publishable**. | The personal-data field-name denylist on the record contract and the input schema, plus the `generic` / `target_sites` attestation. |
 | Cloud test runs of the operator's **own** Actors are compute-capped and ledgered. | They reuse the capped `run` path: memory and timeout are sent on every run, and a run counts at `max(cap, charge)` until settled. Third-party Actors stay PPE-only. |
 | A revenue Actor still justifies itself. | Each one passes its own Store go/no-go; this record authorizes the path, not any listing. |
 
@@ -69,11 +69,22 @@ from here.
 
 **Bad, and accepted**
 
-- The compute cap **over-counts** monthly spend: a run counts at `max(cap, charge)` until its usage is
-  reported, so the month can look fuller than it is.
+- The compute cap **over-counts** monthly spend: a run counts at `max(cap, charge)` always, settled or
+  not, so the month can look fuller than it is.
 - `actor publish-check` is **offline-only** for now. Its read-only API step (name free, build exists,
   pricing set) arrives with the first Store go/no-go.
 - The personal-data field-name denylist is a **starting set**, not a proof. The `generic` attestation is
   the operator's signed claim, and the weakest link: a field called something unlisted passes the denylist.
 - The adult-vocabulary pattern lives in scrape-harness, so nix-apify depends on that pinned input for the
   gate.
+
+**What a tracked lock may carry (operator ruling, 2026-12-21)**
+
+- Apify user ids and Actor ids are **public metadata**, not personal data: identifiers, like the
+  `owner/name` an Actor is called by, not facts about a person. So a compute lock for your own Actor
+  (`owner_user_id`, `actor_id`) may be tracked in a public Actor repo, like a third-party Store Actor's lock.
+- A compute-unit price (`compute_unit_usd`, in `harness.toml` and the lock) is **operator config**, not
+  personal data: it is the plan price the caps are computed from, and it reads the same for anyone on that
+  plan.
+- Neither is a credential. Tokens still never enter a repo: `actor push` and `refresh` read them by
+  Keychain item name only.

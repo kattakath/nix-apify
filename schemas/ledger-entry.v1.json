@@ -40,6 +40,10 @@
       "maxProperties": 256,
       "propertyNames": { "type": "string", "minLength": 1, "maxLength": 256 },
       "additionalProperties": { "type": "number", "minimum": 0 }
+    },
+    "confirmed": {
+      "description": "Two terminal reads a settle delay apart agreed on the charge and counts, and Apify had accounted every charged event (accountedChargedEventCounts covers chargedEventCounts, when reported). A line that is false, or written before the field (absent), is unsettled whatever its figure.",
+      "type": "boolean"
     }
   },
   "oneOf": [
@@ -115,7 +119,8 @@
         "status": { "enum": ["SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"] },
         "charged_usd": { "type": ["number", "null"], "minimum": 0 },
         "dataset_id": { "type": ["string", "null"], "minLength": 1 },
-        "charged_event_counts": { "$ref": "#/$defs/charged_event_counts" }
+        "charged_event_counts": { "$ref": "#/$defs/charged_event_counts" },
+        "confirmed": { "$ref": "#/$defs/confirmed" }
       }
     },
     {
@@ -128,7 +133,8 @@
         "ts": { "$ref": "#/$defs/ts" },
         "run_id": { "$ref": "#/$defs/run_id" },
         "charged_usd": { "type": ["number", "null"], "minimum": 0 },
-        "charged_event_counts": { "$ref": "#/$defs/charged_event_counts" }
+        "charged_event_counts": { "$ref": "#/$defs/charged_event_counts" },
+        "confirmed": { "$ref": "#/$defs/confirmed" }
       }
     }
   ]

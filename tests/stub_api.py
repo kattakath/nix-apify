@@ -30,6 +30,7 @@ class StubApi:
     def __init__(self) -> None:
         self.requests: list[Recorded] = []
         self._routes: dict[tuple[str, str], list[_Canned]] = {}
+        self._defaults: dict[tuple[str, str], _Canned] = {}  # served only when no route is registered
         self._lock = threading.Lock()
         stub = self
 
@@ -53,6 +54,7 @@ class StubApi:
                     stub.requests.append(rec)
                     queue = stub._routes.get((self.command, path))
                     canned = (queue.pop(0) if len(queue) > 1 else queue[0]) if queue else None
+                    canned = canned or stub._defaults.get((self.command, path))
                 if canned is None:
                     canned = _Canned(404, {"error": {"type": "record-not-found", "message": "no stub"}})
                 body = canned.body(rec) if callable(canned.body) else canned.body
@@ -95,6 +97,11 @@ class StubApi:
         `body` may be a callable taking the Recorded request (e.g. to page by its query)."""
         with self._lock:
             self._routes.setdefault((method.upper(), path), []).append(_Canned(status, body, headers or {}))
+
+    def default(self, method: str, path: str, body: Any, status: int = 200) -> None:
+        """A fallback response for (method, path): any `register` for it takes precedence."""
+        with self._lock:
+            self._defaults[(method.upper(), path)] = _Canned(status, body)
 
     def calls(self, method: str, path: str) -> list[Recorded]:
         return [r for r in self.requests if r.method == method.upper() and r.path == path]

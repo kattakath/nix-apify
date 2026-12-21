@@ -106,6 +106,25 @@ def test_add_refuses_non_ppe_and_writes_nothing(stub_api, api, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_add_ppe_refuses_your_own_actor_and_writes_nothing(stub_api, api, tmp_path):
+    # operator ruling 2026-12-21: an Actor you own runs in compute mode ALWAYS, even when PPE-priced
+    stub_api.register("GET", "/users/me", fixture("users_me.json"))  # the token's user owns actor.json
+    with pytest.raises(HarnessError) as e:
+        _added(stub_api, api, tmp_path)
+    assert e.value.code == EXIT_PRICING and "use profile add --mode compute" in e.value.msg
+    assert list(tmp_path.iterdir()) == []
+    assert not stub_api.calls("GET", BUILD_PATH)
+
+
+@pytest.mark.parametrize("owner, me", [(None, "wdgUser00000002"), ("wdgUser00000001", None), ("", "")])
+def test_add_ppe_owner_check_fails_closed(stub_api, api, tmp_path, owner, me):
+    stub_api.register("GET", "/users/me", {"data": {"id": me}})
+    with pytest.raises(HarnessError) as e:
+        _added(stub_api, api, tmp_path, actor=_actor(userId=owner))
+    assert e.value.code == EXIT_PRICING
+    assert list(tmp_path.iterdir()) == []
+
+
 ARRAY = [
     {"tier": "FREE", "priceUsd": 0.008},
     {"tier": "BRONZE", "priceUsd": 0.007},

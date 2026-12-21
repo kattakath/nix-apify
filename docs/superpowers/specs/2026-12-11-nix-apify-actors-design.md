@@ -100,21 +100,34 @@ kattakath/<first-actor repo>  from the template: the structured-data extractor
 
 ### 5.5 The local loop and capped cloud runs
 
-- `apify run` against fixtures locally (no cost).
+(Amended in place 2026-12-21 after the Plan 2 final review: § 9 rows A1, A2 and A6.)
+
+- `apify run` against fixtures locally (no cost) where the SDK is available; it is not in nixpkgs, so the
+  offline tests (SDK stand-ins) are the local loop under Nix (§ 9 A7).
 - `apify push` → private Actor on the operator's account (via `secret exec`).
 - Cloud test runs of our own Actor go through the **existing** capped path (`plan` → `run` → ledger →
   monthly cap). **Operator decision (2026-12-11): a compute cap.** Running your own private Actor is
   billed as compute, not PPE, so `maxTotalChargeUsd` does not bind. A second pricing mode, **for the
-  operator's own Actors only**, projects `memory_GB × timeout_h × compute_unit_usd` and sends both
-  `memory` and `timeout` on every run (server-enforced; the run is killed at the timeout). The CU price
-  lives in the lock (from Apify's pricing at lock time, re-checked live like PPE prices; a rise → exit 5).
-  Any other non-PPE actor is still refused (exit 4). Same ledger lines, same unsettled rule (settled when
-  `usageTotalUsd` is reported), same monthly check.
-- **The Actor repo is its own consumer (builder-check call):** the template ships `harness.toml` and a
-  profile + lock for the Actor itself, and uses `lib.mkConsumer`; the repo's monthly budget covers its
-  own test runs.
-- **`actor push` (builder-check call):** runs `push-check`, then `secret exec <item> -- apify push`; the
-  raw `apify push` is the plugin hook's job to ask about. No `actor publish` in Plan 2 (no Store listing).
+  operator's own Actors only** (owner = the token's user, `GET /users/me`), projects
+  `memory_GB × timeout_h × compute_unit_usd` and sends both `memory` and `timeout` on every run
+  (server-enforced; the run is killed at the timeout).
+- **The CU price is operator-declared** (`harness.toml [budget] compute_unit_usd`, R-P2-1), recorded in
+  the lock; a declared price above the lock's refuses the run (exit 5). Apify's monthly usage endpoint
+  reports a CU price only optionally (for a month with usage), so it is never the source; a warn-only
+  cross-check against it is optional future work.
+- **A compute run counts at max(cap, charge), always** (E1): settled or not, it never counts below its
+  per-run cap, so a low or preliminary `usageTotalUsd` cannot shrink the month's figure.
+- **An Actor you own runs in compute mode ALWAYS** (operator ruling 2026-12-21), whatever its pricing
+  model: compute mode accepts an owned pay-per-event Actor, and PPE mode refuses an Actor you own (exit 4,
+  "use profile add --mode compute"), checked at `profile add` and before every PPE run. Any other non-PPE
+  Actor that you do not own is still refused (exit 4). Same ledger lines and the same monthly check.
+- **The Actor repo is its own consumer (builder-check call):** the template ships `harness.toml` and
+  `actors/README.md` and uses `lib.mkConsumer`; the profile and lock for the Actor itself are made with
+  `profile add --mode compute` after the first push (a lock needs the pushed Actor's id). The repo's
+  monthly budget covers its own test runs.
+- **`actor push` (builder-check call):** runs `push-check` (plus publish-check's Store rules when
+  `[publish] intent = "store"`), then `secret exec APIFY_TOKEN=<item> -- apify push`; the raw
+  `apify push` is the plugin hook's job to ask about. No `actor publish` in Plan 2 (no Store listing).
 
 ### 5.6 The first Actor: structured-data extractor
 
@@ -168,3 +181,23 @@ the first Actor's repo name (proposal: `kattakath/apify-structured-data`, public
 | `push-check` scans adult vocab + token-shaped strings; private names stay ci-land's job at landing | the literal list lives outside public repos |
 | `publish-check` is offline-only in Plan 2; its read-only API step (name free, build exists, pricing set) arrives with the Store go/no-go | no Store listing in Plan 2 |
 | Compute-cap mode applies to the operator's own Actors only (owner = the token's user) | keeps the PPE-only rule for third-party Actors |
+
+## 9. Amendments from the build (2026-12-21, Plan 2 final review)
+
+The build and its final whole-branch review changed these points. Where a section above and this table
+disagree, this table wins. The main spec's "Amendments from the build" carries the matching code rows.
+
+| # | Section | Was | Now | Ruling |
+|---|---|---|---|---|
+| A1 | §5.5 CU price (review D1 / I6) | the $/CU from Apify's pricing at lock time, re-checked live like PPE prices | operator-declared in `harness.toml [budget] compute_unit_usd`, recorded in the lock; a rise refuses (5). A cross-check against Apify's monthly usage figure is optional and not built | R-P2-1 |
+| A2 | §5.5 settled rule (review D1 / I6) | a compute charge is settled when `usageTotalUsd` is reported | a compute run counts at max(cap, charge), settled or not; the run's bound in practice is its timeout | R-P2-2, E1 |
+| A3 | §5.3 gen-schemas (review D2) | writes the dataset schema **and the output-schema views** | writes `.actor/dataset_schema.json` only (fields plus the default `overview` view); `.actor/output_schema.json` is python-start's file, vendored verbatim | build |
+| A4 | §5.3 push-check (review D3; parked T3) | validates that every input the code reads is declared | **not implemented** (a known gap): push-check validates the input schema's shape only. Static analysis of what the code reads is out of scope for Plan 2 (T3 ruling); code later | T3 ruling |
+| A5 | §5.5 template (review D5) | the template ships a profile and a lock for the Actor itself | ships `actors/README.md`; the lock is made by `profile add --mode compute` after the first push, since it needs the pushed Actor's id | build |
+| A6 | §5.5 own Actors (review I1) | compute mode refuses a pay-per-event Actor; PPE mode never checks the owner | an Actor you own runs in compute mode always; PPE mode refuses an owned Actor (exit 4) at `profile add` and before every PPE run | operator ruling 2026-12-21 |
+| A7 | §5.5, §6 `apify run` (review D9) | `apify run` locally for the first Actor | skipped: the Apify SDK is not in nixpkgs. The offline tests (SDK stand-ins, `MockTransport`) plus a localhost smoke test stood in; the capped cloud run was the end-to-end proof | build |
+| A8 | §6 template test (review D6) | `nix flake init -t path:<core>#actor` in a scratch dir, then `nix flake check --override-input` | in `nix flake check`: `actor-template-check` (mkConsumer's actor check on the template tree), `actor-template-wiring` (the template flake's text names only real lib functions, arguments and outputs), `actor-template-upstream-drift` and `actor-template-ci-drift`. The scratch `flake init` + `flake check --override-input` is run by hand at each template change (last: 2026-12-21, green), not as a flake check: it locks the template's own inputs, which needs the network a sandboxed check does not have | build |
+| A9 | §3, §5.2, §8 layout (review D7) | `src/main.py` | `my_actor/main.py`, python-start's layout at the pin; SDK-free logic in `my_actor/extract.py` and `my_actor/fetch.py` | wording |
+| A10 | §5.2 template fetching (review I4) | python-start's unbounded fetch | `my_actor/fetch.py`: every redirect hop address-checked, size, time and HTML-only bounds; `charge()` returns the ChargeResult and `main()` stops at the run's charge limit | final review I4 |
+| A11 | §5.5 `actor push` (review I2) | push-check only | with `[publish] intent = "store"`, publish-check's Store rules too | final review I2 |
+| A12 | §5.3, §7 publish-check (2026-12-21, parked T4 input-schema) | the personal-data field-name denylist runs on the record contract only | it also runs on the input schema: every name under a `properties` map of `.actor/input_schema.json`, at any depth, through the same `_schema_keys` walker and `_personal` normaliser; a hit is `.actor/input_schema.json:<JSON pointer>: personal-data field name` (names only, never a value). An unreadable or missing input schema adds nothing (push-check reports it). Closes the parked T4 note | parked T4, closed |

@@ -20,11 +20,38 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Fixed
 
+- **Money:** `run`, `fetch` and `ledger reconcile` declared a pay-per-event charge settled from one
+  post-run re-read once it covered its own counts. A consumer recorded $0.011 (`unsettled: false`) for a
+  run Apify settled at $0.014 seconds later. A charge now counts only once **confirmed**: two terminal
+  reads a settle delay apart agree (charge and counts), and Apify has accounted every charged event
+  (`accountedChargedEventCounts` covers `chargedEventCounts`, when the run reports it; an event missing
+  from that map counts as unaccounted). Until then the run counts at its per-run cap. Ledger
+  `finished`/`settled` lines gain `confirmed` (`schemas/ledger-entry.v1.json`); `ledger reconcile`
+  confirms a line whose figure still agrees after the delay, or reads a moved figure once more after one
+  shared delay and confirms it when both reads agree.
+- **Migration:** a ledger line without `confirmed` (every line written before this fix) is unsettled and
+  counts at its cap. Month-to-date therefore rises to the caps of this month's earlier runs until one
+  `ledger reconcile` confirms them, and a run Apify no longer has (HTTP 404) stays at its cap. Earlier
+  months are not re-read, so their `ledger`/`spend` totals show caps (display only). Not a `profiles.v1`
+  or transforms-grammar change. A compute (own-Actor) line ignores `confirmed`: it still counts at
+  max(cap, charge), so an unconfirmed figure above its cap is never lowered to the cap.
+- **Rollback is one-way:** `ledger-entry.v1` refuses unknown keys, so an older CLI reads a ledger line
+  that carries `confirmed` as corrupt (exit 1). Do not downgrade past this change with a ledger it wrote.
 - `actor push-check` ran the tests with `python` from `PATH`, which the CLI's own wrapper shadows with an
   interpreter that has no pytest; it now uses `$NIX_APIFY_TEST_PYTHON` when set (mkConsumer sets it).
 - ISO-8601 output zero-pads years < 1000 on Linux (now matches macOS): one `iso_utc` helper formats
   explicitly instead of `strftime("%Y")`, which glibc does not pad. An output change on Linux only; the
   `iso8601` and `relative_ago` transforms, timestamps and month keys all use it.
+
+### Changed
+
+- `actor publish-check` (and a `store`-intent `actor push`) also refuses personal-data field names in the
+  Actor's input schema (`.actor/input_schema.json` `properties`, at any depth), with the same normalised
+  denylist as the record contract; the problem names the file and JSON pointer only.
+- `actor-profile.v1` `record` and `actor-manifest.v1` `[contract] name` must be a plain file name,
+  `^[A-Za-z0-9][A-Za-z0-9._-]*$` (no separator, no leading dot, no space; a trailing newline is refused
+  too): the name becomes `records/<name>.json` and a directory under the data root. One rule
+  (`profile.RECORD_RE`) for both, pinned to both schemas by a test. A name outside it no longer loads (exit 2).
 
 ### Notes
 
@@ -35,3 +62,15 @@ All notable changes to nix-apify are recorded here. The format follows
 
 - `transforms.py`'s map grammar is a `profiles.v1` compatibility surface: any grammar change is a
   compatibility event for external interpreters.
+- **`profiles.v1` compatibility event (before any external pin):** a profile whose `cost.price_tier` is
+  `COMPUTE` (your own Actor) now also carries `cost.memory_mbytes` (integer >= 128), `cost.timeout_secs`
+  (integer >= 1) and `cost.compute_unit_usd` (number >= 0), required by the schema for that tier and
+  refused for every other tier. The projection is `memory_mbytes / 1024 x timeout_secs / 3600 x
+  compute_unit_usd`, rounded UP at 5 dp (the core's own); an interpreter that starts a run sends
+  `memory` and `timeout` as the only server-side bound. A document without them no longer validates.
+- **`profiles.v1` schema TIGHTENING (before any external pin):** the compute cost fields now follow the
+  lock's rules. `cost.compute_unit_usd` must be > 0 (was >= 0), and `cost.memory_mbytes` must be one of
+  Apify's run sizes (128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768; was any integer >= 128). A
+  consumer that relied on the looser values (a zero price, a size such as 1000) must update; `core` itself
+  never wrote them. `cost.timeout_secs` stays an integer >= 1. The enum is pinned equal to
+  `compute.MEMORY_MBYTES` by a test.

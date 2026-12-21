@@ -89,7 +89,8 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     lg = sub.add_parser(
         "ledger",
         help="per-month totals and open runs; `reconcile` closes finished open runs and re-reads this "
-        "month's closed runs, recording a changed charge (an unsettled one counts at its cap)",
+        "month's closed runs, recording a changed or newly confirmed charge (an unsettled one counts at "
+        "its cap)",
     )
     lg.add_argument("action", nargs="?", choices=["reconcile", "resolve"])
     lg.add_argument("intent_id", nargs="?", help="with `resolve`: the open intent to resolve")
@@ -110,8 +111,9 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         "--mode",
         choices=["ppe", "compute"],
         default="ppe",
-        help="ppe (default): a pay-per-event Actor; compute: your OWN Actor (owner == the token's user, "
-        "else exit 4), capped by memory x timeout x harness.toml [budget] compute_unit_usd (required, exit 2)",
+        help="ppe (default): a pay-per-event Actor you do not own (your own: exit 4); compute: your OWN "
+        "Actor, whatever its pricing (owner == the token's user, else exit 4), capped by memory x timeout x "
+        "harness.toml [budget] compute_unit_usd (required, exit 2)",
     )
     pa.add_argument("--json", action="store_true")
     pc = pfs.add_parser("check", help="compare locks with the live Actors (exit 5 on drift)")
@@ -176,7 +178,7 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         "publish-check",
         help="offline gate before any Store publish: everything push-check checks, plus README sections, "
         "intent store, generic with no target sites, every pay-per-event event priced, no personal-data "
-        "field names; exit 2 lists the problems",
+        "field names (record contract and input schema); exit 2 lists the problems",
     )
     pb.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
     pb.add_argument(
@@ -184,8 +186,9 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     )
     pp = acs.add_parser(
         "push",
-        help="push-check, then `secret exec APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; "
-        "a failed check exits 2 and never starts apify",
+        help="push-check (plus publish-check's Store rules when [publish] intent = store), then `secret exec "
+        "APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; a failed check exits 2 and never "
+        "starts apify",
     )
     pp.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
     cm = sub.add_parser(

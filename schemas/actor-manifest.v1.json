@@ -19,7 +19,7 @@
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
-        "name": { "description": "The record contract: records/<name>.json.", "type": "string", "minLength": 1 }
+        "name": { "description": "The record contract: records/<name>.json (a plain file name).", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" }
       }
     },
     "pricing": {

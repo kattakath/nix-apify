@@ -6,7 +6,9 @@ charged event counts, and later `settled` lines (from `ledger reconcile`) re-rea
 run's latest charge is SETTLED (it covers its own counts at those prices: `charge_unsettled`) it counts
 at its CAP, the only enforced worst case (R39); once settled it counts at its HIGHEST settled figure.
 A compute run (your own Actor) records its mode and size instead of prices, is settled once its charge
-is reported and above $0, and always counts at max(cap, highest settled). Nothing is ever rewritten. Month = UTC month of the `started` line.
+is reported and above $0, and always counts at max(cap, highest settled). Every charge line also records
+`confirmed`: two terminal reads a settle delay apart agreed and Apify had accounted every charged event;
+an unconfirmed line (or one from before the field) is unsettled whatever its figure. Nothing is ever rewritten. Month = UTC month of the `started` line.
 """
 
 from __future__ import annotations
@@ -225,10 +227,17 @@ class Ledger:
         return self._lock_prices(started["slug"]) if self._lock_prices else None
 
     def unsettled(self, run: dict[str, Any], line: dict[str, Any] | None) -> bool:
-        """THE settled rule for one of this run's charge lines (None: no line yet)."""
+        """THE settled rule for one of this run's charge lines (None: no line yet). A figure counts only
+        once CONFIRMED (two agreeing terminal reads a settle delay apart, every charged event accounted by
+        Apify); a line without `confirmed` predates the rule and is unsettled until `ledger reconcile`.
+        A COMPUTE line ignores `confirmed`: it counts at max(cap, charge) settled or not (E1), so an
+        unconfirmed figure above the cap must still count, never drop to the cap."""
         if line is None:
             return True
-        return charge_unsettled(line["charged_usd"], line.get("charged_event_counts"), self.prices_of(run))
+        prices = self.prices_of(run)
+        if prices != COMPUTE and line.get("confirmed") is not True:
+            return True
+        return charge_unsettled(line["charged_usd"], line.get("charged_event_counts"), prices)
 
     def settled_charge(self, run: dict[str, Any]) -> float | None:
         """The run's charge for every total: None while its latest charge line is unsettled, else the
@@ -319,13 +328,16 @@ class Ledger:
 
     def settle(self, settled: dict[str, Any]) -> bool:
         """Append `settled` when the run is closed and its charge or counts differ from the latest
-        recorded ones, and its figure is not below the highest settled charge already recorded (a stale
-        re-read from a concurrent reconcile). Idempotent under concurrent reconcile."""
+        recorded ones, or they are equal and this line confirms an unconfirmed (or legacy) one; and its
+        figure is not below the highest settled charge already recorded (a stale re-read from a
+        concurrent reconcile). Idempotent under concurrent reconcile."""
         with self.locked():
             run = self.runs().get(settled["run_id"])
             if run is None or run["finished"] is None:
                 return False
-            if same_charge(self.charge_line(run), settled):
+            latest = self.charge_line(run)
+            upgrade = settled.get("confirmed") is True and latest.get("confirmed") is not True
+            if same_charge(latest, settled) and not upgrade:
                 return False
             lines = [run["finished"], *run["settled"]]
             settled_figures = [float(x["charged_usd"]) for x in lines if not self.unsettled(run, x)]

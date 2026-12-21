@@ -26,6 +26,7 @@ import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
+from nix_apify.profile import RECORD_RE
 
 DATASET_SCHEMA = Path(".actor") / "dataset_schema.json"
 _ACTOR_NAME = re.compile(r"[a-z0-9-]{3,63}")
@@ -45,11 +46,8 @@ class Manifest:
     apify_token_item: str | None = None
 
 
-def _bad_name(name: str, *, path_part: bool) -> bool:
-    """A control character, or (for a file name) a separator or a leading dot, which could leave `records/`."""
-    if any(ord(c) < 32 or ord(c) == 127 for c in name):
-        return True
-    return path_part and ("/" in name or "\\" in name or name.startswith("."))
+def _control(name: str) -> bool:
+    return any(ord(c) < 32 or ord(c) == 127 for c in name)
 
 
 def load_manifest(root: Path) -> Manifest:
@@ -74,9 +72,9 @@ def load_manifest(root: Path) -> Manifest:
         raise HarnessError(EXIT_USAGE, f"actor.toml: {found}")
     contract, actor_sec = raw["contract"]["name"], raw.get("actor", {})
     item = raw.get("secrets", {}).get("apify_token_item")
-    if _bad_name(contract, path_part=True):
+    if not RECORD_RE.fullmatch(contract):  # the profile's rule (one source): a plain file name
         raise HarnessError(EXIT_USAGE, "actor.toml: [contract] name must be a plain record contract name")
-    if item is not None and _bad_name(item, path_part=False):
+    if item is not None and _control(item):
         raise HarnessError(EXIT_USAGE, "actor.toml: [secrets] apify_token_item has a control character")
     if "name" in actor_sec and not _ACTOR_NAME.fullmatch(actor_sec["name"]):
         raise HarnessError(EXIT_USAGE, "actor.toml: [actor] name must match ^[a-z0-9-]{3,63}$")
@@ -419,9 +417,13 @@ def _unrenamed_problems(root: Path) -> list[str]:
 def push(root: Path, run: _RunFn = subprocess.run, *, tests_run: _RunFn = subprocess.run) -> int:
     """push-check, then `secret exec APIFY_TOKEN=<item> -- apify push`. Any problem prints and returns 2 with
     `apify` never started. `secret` reads the token from the Keychain by item NAME; it never reaches this
-    process. Also refuses an Actor still named as its template (_unrenamed_problems)."""
+    process. Also refuses an Actor still named as its template (_unrenamed_problems), and, with `[publish]
+    intent = "store"`, one that breaks publish-check's Store rules (README, generic, pricing, personal data)."""
     problems, manifest = _check(root, tests_run)
     problems += _unrenamed_problems(root)
+    if manifest is not None and manifest.publish_intent == "store":
+        # a push builds the tag Store users run once the Actor is listed: the Store rules gate it too
+        problems += _readme_problems(root) + _store_problems(root, manifest)
     item = manifest.apify_token_item if manifest else None
     if not problems and not item:
         problems.append("actor.toml: [secrets] apify_token_item is required to push")
@@ -554,11 +556,23 @@ def _personal(name: str) -> str | None:
     return None
 
 
-def _personal_fields(node: Any, out: list[str]) -> None:
-    """Names under every `properties` map, at any depth; the field name is schema-supplied, so safe to print."""
+def _personal_pointers(node: Any) -> Iterator[str]:
+    """JSON pointers of the names under every `properties` map, at any depth, that match the denylist; a
+    pointer carries schema-supplied field names only, never a value."""
     for parts, key, name_map in _schema_keys(node, []):
         if name_map == "properties" and _personal(key):
-            out.append(f"personal-data field name at {_pointer(parts)}")
+            yield _pointer(parts)
+
+
+def _personal_fields(node: Any, out: list[str]) -> None:
+    out += [f"personal-data field name at {p}" for p in _personal_pointers(node)]
+
+
+def _input_personal_fields(root: Path, out: list[str]) -> None:
+    """The same denylist on the Actor's input schema; an unreadable file is push-check's problem, not ours."""
+    rel = ".actor/input_schema.json"
+    doc, _ = _read_json_object(root, rel)
+    out += [f"{rel}:{p}: personal-data field name" for p in _personal_pointers(doc)]
 
 
 def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
@@ -570,6 +584,13 @@ def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
         return problems  # actor.toml itself is unusable; load_manifest's problem is already listed
     if manifest.publish_intent != "store":
         problems.append("publish intent is not store")
+    return problems + _store_problems(root, manifest)
+
+
+def _store_problems(root: Path, manifest: Manifest) -> list[str]:
+    """The Store rules beyond push-check and the README: generic, no target sites, every event priced, no
+    personal-data field names. publish-check and a `store`-intent push share them (one source)."""
+    problems: list[str] = []
     if manifest.generic is not True:
         problems.append("actor.toml: [publish] generic must be true (no single named target site)")
     if manifest.target_sites:
@@ -577,4 +598,5 @@ def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
     problems += _pricing_problems(root, manifest)
     with contextlib.suppress(HarnessError):  # an unreadable contract is already reported by push-check
         _personal_fields(_load_contract(root, manifest.contract_name), problems)
+    _input_personal_fields(root, problems)
     return problems

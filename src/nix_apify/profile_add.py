@@ -221,8 +221,10 @@ def _tmp(directory: Path, text: str, suffix: str) -> str:
     return tmp
 
 
-def _ppe_pricing(full_name: str, actor: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """A PPE lock's pricing fields from the live Actor, or a refusal (exit 4)."""
+def _ppe_pricing(full_name: str, actor: dict[str, Any], me: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A PPE lock's pricing fields from the live Actor, or a refusal (exit 4). An Actor the token's user
+    owns is refused first: it runs in compute mode always (operator ruling 2026-12-21)."""
+    compute.check_not_owner(actor, me, full_name)
     live = _live_pricing(actor, now)
     if live.model != PPE:
         raise HarnessError(EXIT_PRICING, f"{full_name}: pricing model {live.model!r} is not {PPE}")
@@ -243,15 +245,11 @@ def _ppe_pricing(full_name: str, actor: dict[str, Any], now: datetime) -> dict[s
     }
 
 
-def _compute_pricing(
-    full_name: str, actor: dict[str, Any], me: dict[str, Any], cu: Decimal, now: datetime
-) -> dict[str, Any]:
-    """A COMPUTE lock's pricing fields: the token's user owns the Actor (4) and it is not PPE (4: a PPE
-    Actor takes the default mode). No events, no start fee, no minimum: the cap is the run's size."""
+def _compute_pricing(actor: dict[str, Any], me: dict[str, Any], cu: Decimal) -> dict[str, Any]:
+    """A COMPUTE lock's pricing fields: the token's user owns the Actor (4), whatever its pricing model (an
+    Actor you own runs in compute mode always, operator ruling 2026-12-21). No events, no start fee, no
+    minimum: the cap is the run's size."""
     compute.check_owner(actor, me)
-    live = current_pricing(actor, now)
-    if live is not None and live.get("pricingModel") == PPE:
-        raise HarnessError(EXIT_PRICING, f"{full_name}: a {PPE} Actor takes the default mode, not compute")
     return {
         "pricing_model": COMPUTE,
         "events": {},
@@ -301,9 +299,9 @@ def add(
     actor = api.actor(full_name)
     sizing = None
     if cu is None:
-        pricing = _ppe_pricing(full_name, actor, now)
+        pricing = _ppe_pricing(full_name, actor, api.me(), now)
     else:
-        pricing = _compute_pricing(full_name, actor, api.me(), cu, now)
+        pricing = _compute_pricing(actor, api.me(), cu)
         sizing = _sizing(actor, cu)
     tagged = (actor.get("taggedBuilds") or {}).get("latest")
     if not isinstance(tagged, dict) or not tagged.get("buildId") or not tagged.get("buildNumber"):
@@ -385,11 +383,9 @@ def check(
             changed.add("output_schema")
 
     if lock.pricing_model == COMPUTE:
-        # your own Actor: no live price exists (R-P2-1); the drift is a PPE switch, a new owner, or the
-        # harness's declared $/CU differing from the locked one (a missing one differs too)
-        live_pricing = current_pricing(actor, now)
-        if live_pricing is not None and live_pricing.get("pricingModel") == PPE:
-            changed.add("pricing_model")
+        # your own Actor: no live price exists (R-P2-1) and its pricing model does not matter (owned =
+        # compute always); the drift is a new owner, or the harness's declared $/CU differing from the
+        # locked one (a missing one differs too)
         if actor.get("userId") != lock.owner_user_id:
             changed.add("owner_user_id")
         if compute_unit_usd is None or Decimal(str(compute_unit_usd)) != Decimal(str(lock.compute_unit_usd)):

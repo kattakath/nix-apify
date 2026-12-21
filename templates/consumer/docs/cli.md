@@ -9,14 +9,14 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 |---|---|
 | `actor` | producing Actors: generate their schemas from the record contract (offline) |
 | `actor gen-schemas` | write .actor/dataset_schema.json from the record contract named in actor.toml (deterministic; --check writes nothing and exits 1 listing drifted files) |
-| `actor publish-check` | offline gate before any Store publish: everything push-check checks, plus README sections, intent store, generic with no target sites, every pay-per-event event priced, no personal-data field names; exit 2 lists the problems |
-| `actor push` | push-check, then `secret exec APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; a failed check exits 2 and never starts apify |
+| `actor publish-check` | offline gate before any Store publish: everything push-check checks, plus README sections, intent store, generic with no target sites, every pay-per-event event priced, no personal-data field names (record contract and input schema); exit 2 lists the problems |
+| `actor push` | push-check (plus publish-check's Store rules when [publish] intent = store), then `secret exec APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; a failed check exits 2 and never starts apify |
 | `actor push-check` | offline gate before any push: schema drift, actor.json and input schema, denylist and token-shaped strings (file:line only), draft-07 fields, tests green; exit 2 lists the problems |
 | `claude-md` | write AGENTS.md from CLAUDE.md and the profile list (offline, one source) |
 | `cli` | this CLI described: the command and flag tree (offline) |
 | `cli spec` | every command, argument and exit code; md renders docs/cli.md |
 | `fetch` | download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl, and its run context (finishedAt, read by normalize) to <run-id>.run.json |
-| `ledger` | per-month totals and open runs; `reconcile` closes finished open runs and re-reads this month's closed runs, recording a changed charge (an unsettled one counts at its cap) |
+| `ledger` | per-month totals and open runs; `reconcile` closes finished open runs and re-reads this month's closed runs, recording a changed or newly confirmed charge (an unsettled one counts at its cap) |
 | `normalize` | map, filter and validate a run's raw rows (offline; the run's fetched context, never the clock) |
 | `plan` | resolve input, project worst-case cost, write a plan file (offline) |
 | `profile` | add a profile from a live Actor, check it for drift, or validate it offline |
@@ -38,7 +38,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
 | 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
-| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own) |
+| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own; pay-per-event mode on one it owns) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |
@@ -129,7 +129,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 |---|---|---|---|
 | `owner/name` | value |  |  |
 | `--json` | flag |  |  |
-| `--mode` | `ppe\|compute` | `ppe` | ppe (default): a pay-per-event Actor; compute: your OWN Actor (owner == the token's user, else exit 4), capped by memory x timeout x harness.toml [budget] compute_unit_usd (required, exit 2) |
+| `--mode` | `ppe\|compute` | `ppe` | ppe (default): a pay-per-event Actor you do not own (your own: exit 4); compute: your OWN Actor, whatever its pricing (owner == the token's user, else exit 4), capped by memory x timeout x harness.toml [budget] compute_unit_usd (required, exit 2) |
 
 ### `profile check`
 

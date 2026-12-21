@@ -358,10 +358,15 @@ def test_compute_cu_fall_runs(plan, profile, lock, tmp_path, monkeypatch, api, s
     assert _run(plan, profile, lock, harness, api, _ledger(harness)).status == "SUCCEEDED"
 
 
-def test_compute_actor_became_ppe_exit_5(plan, profile, lock, tmp_path, monkeypatch, api, stub_api):
-    _wire(stub_api, live=_live(model="PAY_PER_EVENT"))
-    err = _refused(plan, profile, lock, _harness(tmp_path, monkeypatch), api, stub_api, EXIT_DRIFT)
-    assert "re-lock" in err.msg
+def test_owned_actor_now_ppe_priced_still_runs_compute_capped(
+    plan, profile, lock, tmp_path, monkeypatch, api, stub_api
+):
+    # operator ruling 2026-12-21: an Actor you own runs in compute mode ALWAYS, whatever its pricing model
+    _wire(stub_api, live=_live(model="PAY_PER_EVENT"), usage=0.01)
+    harness = _harness(tmp_path, monkeypatch)
+    assert _run(plan, profile, lock, harness, api, _ledger(harness)).status == "SUCCEEDED"
+    (post,) = stub_api.calls("POST", POST_PATH)
+    assert post.query == {"build": "0.1.4", "memory": "1024", "timeout": "600"}
 
 
 def test_compute_actor_identity_or_owner_changed_exit_5(
@@ -394,13 +399,13 @@ def test_compute_unsettled_until_usage_positive(plan, profile, lock, tmp_path, m
     assert ledger.month_to_date(NOW) == pytest.approx(0.10)  # counted at its cap
     stub_api._routes[("GET", f"/actor-runs/{RUN_ID}")] = []  # replace the run reply (test_runner idiom)
     stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.05))
-    report = settle_month(ledger, api, now=lambda: NOW)
+    report = settle_month(ledger, api, now=lambda: NOW, sleep=lambda s: None)
     assert (report.settled, report.unsettled) == (1, 0)
     # E1 (operator, 2026-12-11): a compute run counts at max(cap, highest settled), settled or not
     assert ledger.month_to_date(NOW) == pytest.approx(0.10)
     stub_api._routes[("GET", f"/actor-runs/{RUN_ID}")] = []
     stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.15))
-    settle_month(ledger, api, now=lambda: NOW)
+    settle_month(ledger, api, now=lambda: NOW, sleep=lambda s: None)
     assert ledger.month_to_date(NOW) == pytest.approx(0.15)  # above the cap: the real figure counts
     assert ledger.charge_status(RUN_ID)[0] == pytest.approx(0.15)  # recorded as is, never clamped
 
@@ -414,6 +419,23 @@ def test_compute_low_preliminary_charge_still_counts_at_cap(
     res = _run(plan, profile, lock, harness, api, ledger)
     assert not res.unsettled and res.charged_usd == 0.002
     assert ledger.month_to_date(NOW) == pytest.approx(0.10)
+
+
+@pytest.mark.parametrize("confirmed", [False, None])  # None: a line from before `confirmed` existed
+def test_compute_charge_above_its_cap_counts_confirmed_or_not(tmp_path, monkeypatch, confirmed):
+    # E1: max(cap, charge), settled or not; an unconfirmed figure above the cap must never drop to the cap
+    ledger = _ledger(_harness(tmp_path, monkeypatch))
+    started = {"event": "started", "ts": "2026-12-11T11:00:00Z", "slug": "my-actor", "plan_hash": "0" * 16,
+               "run_id": RUN_ID, "build": "0.1.4", "projected_usd": 0.06667, "cap_usd": 0.10,
+               "pricing_model": "COMPUTE", "memory_mbytes": 1024, "timeout_secs": 600,
+               "compute_unit_usd": 0.4}  # fmt: skip
+    finished = {"event": "finished", "ts": "2026-12-11T11:11:00Z", "run_id": RUN_ID, "status": "SUCCEEDED",
+                "charged_usd": 0.15, "dataset_id": "ds1"}  # fmt: skip
+    if confirmed is not None:
+        finished["confirmed"] = confirmed
+    ledger.append(started)
+    ledger.append(finished)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.15)
 
 
 # --- I1: the size the run sends is re-checked against its cap -------------------------------------
@@ -506,11 +528,10 @@ def test_profile_add_compute_not_owner_exit_4_writes_nothing(api, stub_api, tmp_
     assert list(tmp_path.iterdir()) == []
 
 
-def test_profile_add_compute_refuses_a_ppe_actor(api, stub_api, tmp_path):
+def test_profile_add_compute_accepts_an_owned_ppe_priced_actor(api, stub_api, tmp_path):
     _wire_add(stub_api, live=_live(model="PAY_PER_EVENT"))
-    with pytest.raises(HarnessError) as e:
-        add(NAME, tmp_path, KNOBS, api, now=NOW, mode="compute", compute_unit_usd=0.4)
-    assert e.value.code == EXIT_PRICING
+    _, lock_path = add(NAME, tmp_path, KNOBS, api, now=NOW, mode="compute", compute_unit_usd=0.4)
+    assert json.loads(lock_path.read_text())["pricing_model"] == "COMPUTE"
 
 
 def test_profile_add_compute_without_cu_exit_2(api, stub_api, tmp_path):
@@ -542,7 +563,8 @@ def test_profile_check_reports_cu_drift(api, stub_api, tmp_path):
     stub_api._routes[("GET", ACTOR_PATH)] = []  # replace the actor reply (test_runner idiom)
     stub_api.register("GET", ACTOR_PATH, _live(model="PAY_PER_EVENT", user_id="someoneElse00001"))
     changed = check("own-widget", tmp_path, api, now=NOW, compute_unit_usd=0.4).changed
-    assert "pricing_model" in changed and "owner_user_id" in changed
+    # your own Actor turning PPE is no drift (owned = compute always); a new owner is
+    assert "pricing_model" not in changed and "owner_user_id" in changed
 
 
 def test_cli_profile_add_mode_compute(stub_api, tmp_path, monkeypatch, capsys):

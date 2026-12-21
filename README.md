@@ -23,19 +23,25 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   (exit 3) before any spend. A run counts at its cap until its actual charge is known and settled:
   a charge below the start fee plus its own charged events at the locked prices (the start fee alone,
   exceeded, for a `MAX`-tier lock) is preliminary, and `ledger reconcile` re-reads this month's runs
-  to record the charge once it lands. Ledgers written before this rule have no charged event counts:
-  their finished runs count at the cap until one `ledger reconcile` in the current month.
+  to record the charge once it lands. A figure is never trusted from one read: it is **confirmed** only
+  when two terminal reads at least a settle delay apart agree and Apify has accounted every charged event
+  (`accountedChargedEventCounts` covers `chargedEventCounts`, when reported); until then the run counts
+  at its cap. Ledger lines written before either rule (no charged event counts, or no `confirmed`)
+  count at the cap until one `ledger reconcile` in the current month confirms them.
 - **Pay-per-event only (for other people's Actors).** Any other pricing model, or platform usage billed to the user, is refused
-  (exit 4). A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
+  (exit 4). So is an Actor the token's user owns (exit 4, `use profile add --mode compute`), checked via
+  `GET /users/me` at `profile add` and before every pay-per-event run: your own Actor runs in compute mode
+  always. A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
   schemas, prices and minimum charge cap; `profile check` reports drift (exit 5), and every paid run
   re-checks the live Actor's id and prices before it starts.
 - **Your own Actors: a compute cap.** A run of an Actor the token's user owns is billed as compute,
-  where `maxTotalChargeUsd` does not bind. `profile add --mode compute <owner/name>` locks it (owner
+  where `maxTotalChargeUsd` does not bind, so it takes compute mode whatever its pricing model (pay-per-event
+  included). `profile add --mode compute <owner/name>` locks it (owner
   checked via `GET /users/me`, else exit 4) at `harness.toml [budget] compute_unit_usd` (declared by
   you; Apify's monthly usage endpoint reports it only optionally, for a month with usage; missing:
   exit 2). Every run sends `memory` and `timeout`, re-checked to be bounded (exit 2) and to fit the
   per-run cap (exit 3); the projection is memory GB x timeout h x $/CU. A run re-checks the owner,
-  refuses (exit 5) when the Actor turned pay-per-event or the declared $/CU rose above the lock's,
+  refuses (exit 5) when the owner changed or the declared $/CU rose above the lock's,
   and always counts at the larger of its cap and its highest settled charge. The only spend bound
   Apify itself enforces on compute is the account's `maxMonthlyUsageUsd` (set it); child runs an
   Actor starts with `Actor.call` outlive its timeout and are not in the ledger.
@@ -133,8 +139,8 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify cli spec [--format md]` | offline | this command tree; `md` renders `docs/cli.md` |
 | `nix-apify actor gen-schemas [--root PATH] [--check]` | offline | write an Actor's `.actor/dataset_schema.json` from its record contract (`actor.toml [contract] name`); `--check` exits 1 listing drifted files and writes nothing |
 | `nix-apify actor push-check [--root PATH] [--json]` | offline | the gate before any push: schema drift, `.actor/actor.json` and input schema shape, draft-07-only dataset fields, adult-vocabulary and token-shaped strings in tracked files (`file:line` only, never the text), tests green; exit 2 lists the problems |
-| `nix-apify actor publish-check [--root PATH] [--json]` | offline | the gate before any Store publish: everything `push-check` checks, plus the README's six `##` sections (`What it does`, `Input`, `Output`, `Pricing`, `Limits`, `Legal`), `actor.toml [publish] intent = "store"`, `generic = true` with empty `target_sites`, `[pricing] enabled = true` with every event in `.actor/pay_per_event.json` (a map or list of `{eventName, eventPriceUsd}`) priced above 0, and no personal-data field name (`email`, `phone`, `address`, `birth`, `first_name`, `last_name`, `full_name`, `ssn`, `passport`, after normalising case, separators, plurals and trailing digits; `birthday` counts) in the record contract; exit 2 lists the problems; `--json` is at most 1 KB |
-| `nix-apify actor push [--root PATH]` | offline gate, then pushes to your Apify account | `push-check`, then `secret exec APIFY_TOKEN=<item> -- apify push` (item NAME from `actor.toml [secrets] apify_token_item`); a failed check exits 2 and never starts `apify` |
+| `nix-apify actor publish-check [--root PATH] [--json]` | offline | the gate before any Store publish: everything `push-check` checks, plus the README's six `##` sections (`What it does`, `Input`, `Output`, `Pricing`, `Limits`, `Legal`), `actor.toml [publish] intent = "store"`, `generic = true` with empty `target_sites`, `[pricing] enabled = true` with every event in `.actor/pay_per_event.json` (a map or list of `{eventName, eventPriceUsd}`) priced above 0, and no personal-data field name (`email`, `phone`, `address`, `birth`, `first_name`, `last_name`, `full_name`, `ssn`, `passport`, after normalising case, separators, plurals and trailing digits; `birthday` counts) in the record contract or in the input schema's property names, at any depth; the problem names the file and JSON pointer only); exit 2 lists the problems; `--json` is at most 1 KB |
+| `nix-apify actor push [--root PATH]` | offline gate, then pushes to your Apify account | `push-check` (with `[publish] intent = "store"` also publish-check's Store rules: a push to a listed Actor builds what Store users run), then `secret exec APIFY_TOKEN=<item> -- apify push` (item NAME from `actor.toml [secrets] apify_token_item`); a failed check exits 2 and never starts `apify` |
 | `nix-apify claude-md [--check]` | offline | write a consumer's `AGENTS.md` from its `CLAUDE.md` + profiles |
 
 In a consumer, the CLI carries the consumer's name (`harness.toml [consumer].cli`). Every command,
@@ -148,7 +154,7 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
 | 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
-| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own) |
+| 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own; pay-per-event mode on one it owns) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |

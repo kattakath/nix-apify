@@ -223,6 +223,53 @@ def test_personal_data_field_refused(root, name):
     assert any(f"/properties/{name}" in x and "personal-data" in x for x in check(root))
 
 
+def set_input_props(root, props):
+    p = root / ".actor" / "input_schema.json"
+    doc = json.loads(p.read_text())
+    doc["properties"] = props
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    seal(root)
+
+
+@pytest.mark.parametrize("name", ["dateOfBirth", "email2", "contact-email", "birthday", "phone"])
+def test_personal_data_input_property_refused(root, name):
+    set_input_props(root, {"startUrls": {"type": "array"}, name: {"type": "string"}})
+    want = f".actor/input_schema.json:/properties/{name}: personal-data field name"
+    assert want in check(root)
+
+
+def test_personal_data_nested_input_property_pointer(root):
+    set_input_props(
+        root,
+        {"filters": {"type": "object", "properties": {"contactEmail": {"type": "string"}}}},
+    )
+    want = ".actor/input_schema.json:/properties/filters/properties/contactEmail: personal-data field name"
+    assert want in check(root)
+
+
+def test_ordinary_input_passes(root):
+    set_input_props(root, {"startUrls": {"type": "array"}, "maxPages": {"type": "integer"}})
+    assert not any("personal-data" in x for x in check(root))
+
+
+def test_input_property_values_are_never_echoed(root):
+    set_input_props(root, {"x": {"type": "string", "default": "jane@example.invalid", "enum": ["email"]}})
+    assert not any("personal-data" in x for x in check(root))
+
+
+@pytest.mark.parametrize("state", ["missing", "unreadable"])
+def test_unreadable_input_schema_is_reported_once_as_before(root, state):
+    p = root / ".actor" / "input_schema.json"
+    if state == "missing":
+        p.unlink()
+    else:
+        p.write_text("{not json", encoding="utf-8")
+    seal(root)
+    problems = check(root)
+    assert sum("input_schema.json" in x for x in problems) == 1
+    assert not any("personal-data" in x for x in problems)
+
+
 def test_personal_data_nested_names_pointer(root):
     set_props(
         root,
@@ -310,3 +357,60 @@ def test_readme_candidate_outside_root_is_skipped_for_in_root_one(root):
     p = root / ".actor" / "actor.json"
     p.write_text(json.dumps({**json.loads(p.read_text()), "readme": "README.md"}), encoding="utf-8")
     assert check(root) == []
+
+
+# ---- actor push with [publish] intent = "store": the Store rules gate the push too (final review I2) ------
+def pushable(root, intent="store"):
+    edit_toml(root, 'intent = "store"', f'intent = "{intent}"')
+    p = root / "actor.toml"
+    p.write_text(p.read_text() + '\n[secrets]\napify_token_item = "apify:token"\n', encoding="utf-8")
+    git(root, "add", "-A")
+
+
+def push(root):
+    calls = []
+
+    def apify(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+
+    return actor.push(root, run=apify, tests_run=ok_run), calls
+
+
+def test_store_push_green_invokes_apify(root):
+    pushable(root)
+    code, calls = push(root)
+    assert code == 0 and calls == [["secret", "exec", "APIFY_TOKEN=apify:token", "--", "apify", "push"]]
+
+
+@pytest.mark.parametrize(
+    ("breakage", "needle"),
+    [
+        (
+            lambda r: (r / "README.md").write_text(README.replace("## Legal\n", ""), encoding="utf-8"),
+            "## Legal",
+        ),
+        (lambda r: edit_toml(r, "enabled = true", "enabled = false"), "[pricing] enabled"),
+        (lambda r: edit_toml(r, "generic = true", "generic = false"), "generic"),
+        (
+            lambda r: (r / ".actor" / "pay_per_event.json").write_text('{"a": {"eventPriceUsd": 0}}'),
+            "event a",
+        ),
+    ],
+)
+def test_store_push_refuses_on_a_store_problem_and_never_starts_apify(root, breakage, needle, capsys):
+    pushable(root)
+    breakage(root)
+    git(root, "add", "-A")
+    code, calls = push(root)
+    assert code == actor.EXIT_USAGE and calls == []
+    assert needle in capsys.readouterr().err
+
+
+def test_private_push_skips_the_store_rules(root):
+    pushable(root, intent="private")
+    (root / "README.md").write_text("# no Store sections\n", encoding="utf-8")
+    edit_toml(root, "generic = true", "generic = false")
+    git(root, "add", "-A")
+    code, calls = push(root)
+    assert code == 0 and len(calls) == 1

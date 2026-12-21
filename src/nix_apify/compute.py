@@ -7,20 +7,23 @@ is operator-declared (`harness.toml [budget] compute_unit_usd`, R-P2-1), recorde
 since the lock refuses the run (exit 5). Apify's monthly usage endpoint (`GET /v2/users/me/usage/monthly`,
 `ACTOR_COMPUTE_UNITS.baseUnitPriceUsd`) can report it, optionally and only for a month with usage, so it
 cannot be the source; a warn-only cross-check against it is future work.
+
+An Actor you own runs in compute mode ALWAYS, whatever its pricing model (operator ruling 2026-12-21): a
+pay-per-event price on your own Actor does not make `maxTotalChargeUsd` bind your own runs, so PPE mode
+refuses an owned Actor (`check_not_owner`, exit 4).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
 from nix_apify.errors import EXIT_COST, EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
-from nix_apify.pricing import PPE, current_pricing
 
 DEFAULT_TIMEOUT_SECS = 300
 DEFAULT_MEMORY_MBYTES = 1024
-# Apify's run memory: a power of 2 from 128 MB to 32 GB (the profile schema carries the same list)
+# Apify's run memory: a power of 2 from 128 MB to 32,768 MB (the profile schema carries the same list, pinned
+# equal by a test). Source: https://docs.apify.com/actors/running/usage-and-resources (Memory limits)
 MEMORY_MBYTES = tuple(128 * 2**i for i in range(9))
 
 
@@ -73,6 +76,17 @@ def check_owner(actor: dict[str, Any], me: dict[str, Any]) -> None:
         )
 
 
+def check_not_owner(actor: dict[str, Any], me: dict[str, Any], name: str) -> None:
+    """The PPE path's inverse of check_owner (operator ruling 2026-12-21: an Actor you own runs in compute
+    mode ALWAYS, since an owner's run may be billed as platform usage, where `maxTotalChargeUsd` does not
+    bind). Exit 4 when the token's user owns the Actor; fails closed (4) when either id is unreadable."""
+    owner, user = _user_id(actor.get("userId")), _user_id(me.get("id"))
+    if owner is None or user is None:
+        raise HarnessError(EXIT_PRICING, f"{name}: the Actor's owner or the token's user is unreadable")
+    if owner == user:
+        raise HarnessError(EXIT_PRICING, f"{name}: your own Actor: use profile add --mode compute")
+
+
 def harness_cu(compute_unit_usd: float | None, slug: str) -> Decimal:
     """The operator-declared $/CU; a compute profile without it is a config error (exit 2)."""
     if compute_unit_usd is None:
@@ -80,10 +94,11 @@ def harness_cu(compute_unit_usd: float | None, slug: str) -> Decimal:
     return Decimal(str(compute_unit_usd))
 
 
-def check_live(api: Any, slug: str, lock: Any, compute_unit_usd: float | None, now: datetime) -> None:
+def check_live(api: Any, slug: str, lock: Any, compute_unit_usd: float | None) -> None:
     """The live re-check before a compute run (the PPE path's check_live_prices): harness CU declared
-    (2), same Actor id (5), the token's user owns it (4) and is the owner the lock was made for (5), its
-    pricing is still not pay-per-event (5: re-lock), and the declared CU price has not risen (5)."""
+    (2), same Actor id (5), the token's user owns it (4) and is the owner the lock was made for (5), and
+    the declared CU price has not risen (5). Its pricing model does not matter: an Actor you own runs in
+    compute mode always (operator ruling 2026-12-21), pay-per-event priced or not."""
     cu = harness_cu(compute_unit_usd, slug)  # before any request
     actor = api.actor(lock.actor)
     if actor.get("id") != lock.actor_id:
@@ -91,8 +106,5 @@ def check_live(api: Any, slug: str, lock: Any, compute_unit_usd: float | None, n
     check_owner(actor, api.me())
     if actor.get("userId") != lock.owner_user_id:
         raise HarnessError(EXIT_DRIFT, f"{slug}: actor owner changed since the lock; re-lock")
-    pricing = current_pricing(actor, now)
-    if pricing is not None and pricing.get("pricingModel") == PPE:
-        raise HarnessError(EXIT_DRIFT, f"{slug}: pricing model changed to {PPE} since the lock; re-lock")
     if cu > Decimal(str(lock.compute_unit_usd)):
         raise HarnessError(EXIT_DRIFT, f"{slug}: harness compute_unit_usd rose above the lock's; re-lock")

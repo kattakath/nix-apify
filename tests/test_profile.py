@@ -192,6 +192,37 @@ def test_build_pattern_one_source():
     assert profile["pattern"] == lock["pattern"] == "^" + BUILD_RE.pattern + "$"
 
 
+def test_record_name_pattern_one_source():
+    from nix_apify.config import schema_path
+    from nix_apify.profile import RECORD_RE
+
+    profile = json.loads(schema_path("actor-profile.v1.json").read_text())["properties"]["record"]
+    manifest = json.loads(schema_path("actor-manifest.v1.json").read_text())
+    contract = manifest["properties"]["contract"]["properties"]["name"]
+    assert profile["pattern"] == contract["pattern"] == "^" + RECORD_RE.pattern + "$"
+
+
+@pytest.mark.parametrize(
+    "record",
+    ["../widget.v1", "widget/../../x", "/abs", ".hidden", "a\\b", "widget.v1\n", "", "-dash", "a b", "wíd"],
+)
+def test_record_must_be_a_plain_file_name(tmp_path, record):
+    # it becomes a path part: records/<record>.json and <data root>/records/<record>/<slug>/
+    text = PROFILE.read_text().replace('record = "widget.v1"', f"record = {json.dumps(record)}")
+    p = tmp_path / "widget-finder.toml"
+    p.write_text(text)
+    with pytest.raises(HarnessError) as e:
+        load_profile(p)
+    assert e.value.code == EXIT_USAGE
+
+
+@pytest.mark.parametrize("record", ["widget.v1", "Widget_2.v10", "a", "item-v1"])
+def test_record_plain_names_load(tmp_path, record):
+    p = tmp_path / "widget-finder.toml"
+    p.write_text(PROFILE.read_text().replace('record = "widget.v1"', f'record = "{record}"'))
+    assert load_profile(p).record == record
+
+
 def test_lock_minimal_max_charge_nullable():
     assert load_lock(LOCK).minimal_max_total_charge_usd is None
 

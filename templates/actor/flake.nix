@@ -37,7 +37,7 @@
           inherit pkgs;
           harness = ./harness.toml;
           actor = true; # checks.actor: gen-schemas --check + push-check; packages.test-python
-          # testPythonPackages = ps: [ ps.httpx ];  # what tests/ import beside pytest (default: none)
+          testPythonPackages = ps: [ ps.httpx2 ]; # what tests/ import beside pytest (my_actor/fetch.py's client)
           # secretItems = { APIFY_TOKEN = "apify:api.apify.com:token"; };  # Keychain item NAME apps.refresh reads via `secret exec`
         };
     in

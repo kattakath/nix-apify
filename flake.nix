@@ -177,6 +177,7 @@
             inherit pkgs;
             harness = ./templates/actor/harness.toml;
             actor = true;
+            testPythonPackages = ps: [ ps.httpx2 ]; # as templates/actor/flake.nix (the scratch init proves it)
           };
 
           # GOES RED WHEN: a template flake names a nix-apify lib function, a mkConsumer argument or a
@@ -348,6 +349,30 @@
                 cmp ${./examples/example_consumer}/$f ${./templates/consumer}/$f \
                   || { echo "template-matches-example: templates/consumer/$f differs from the example's" >&2; exit 1; }
               done
+              touch "$out"
+            '';
+
+            # GOES RED WHEN: templates/actor/.github/workflows/ci.yml differs from the core's
+            # .github/workflows/ci.yml outside its header comment block (the first contiguous run of `#`
+            # lines; line 1, `name: ci`, precedes it), or a copy with one body line changed passes. The
+            # core's file is the one source; Dependabot bumps it, and this check carries the bump over.
+            actor-template-ci-drift = pkgs.runCommandLocal "actor-template-ci-drift" { } ''
+              strip() { awk 'h == 0 && /^#/ { h = 1 } h == 1 && /^#/ { next } h == 1 { h = 2 } { print }' "$1"; }
+              strip ${./.github/workflows/ci.yml} > core
+              strip ${./templates/actor/.github/workflows/ci.yml} > template
+              grep -q '^jobs:' core || { echo "actor-template-ci-drift: the stripped core ci.yml has no jobs" >&2; exit 1; }
+              cmp -s core template || {
+                echo "actor-template-ci-drift: templates/actor/.github/workflows/ci.yml differs from the core's" >&2
+                diff core template >&2 || true
+                exit 1
+              }
+              sed 's/^name: ci$/name: ci-mutated/' ${./templates/actor/.github/workflows/ci.yml} > mutated
+              strip mutated > mutated-stripped
+              grep -qx 'name: ci-mutated' mutated-stripped \
+                || { echo "actor-template-ci-drift: the self-test mutation did not apply" >&2; exit 1; }
+              if cmp -s core mutated-stripped; then
+                echo "actor-template-ci-drift: a mutated copy passed" >&2; exit 1
+              fi
               touch "$out"
             '';
 

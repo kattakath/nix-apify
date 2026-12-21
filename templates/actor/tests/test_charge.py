@@ -32,3 +32,17 @@ def test_charge_calls_the_sdk_when_pricing_is_on(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "apify", types.SimpleNamespace(Actor=Actor))
     asyncio.run(charging.charge("item-extracted", count=3))
     assert calls == [("item-extracted", 3)]
+
+
+def test_charge_returns_the_sdks_charge_result(monkeypatch, tmp_path):
+    # main() stops at the run's charge limit, so the SDK's ChargeResult must reach it
+    monkeypatch.setattr(charging, "MANIFEST", _manifest(tmp_path, "true"))
+    result = types.SimpleNamespace(event_charge_limit_reached=True)
+
+    class Actor:
+        @staticmethod
+        async def charge(event_name, *, count):
+            return result
+
+    monkeypatch.setitem(sys.modules, "apify", types.SimpleNamespace(Actor=Actor))
+    assert asyncio.run(charging.charge("item-extracted")) is result
