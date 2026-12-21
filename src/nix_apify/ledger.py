@@ -229,10 +229,15 @@ class Ledger:
     def unsettled(self, run: dict[str, Any], line: dict[str, Any] | None) -> bool:
         """THE settled rule for one of this run's charge lines (None: no line yet). A figure counts only
         once CONFIRMED (two agreeing terminal reads a settle delay apart, every charged event accounted by
-        Apify); a line without `confirmed` predates the rule and is unsettled until `ledger reconcile`."""
-        if line is None or line.get("confirmed") is not True:
+        Apify); a line without `confirmed` predates the rule and is unsettled until `ledger reconcile`.
+        A COMPUTE line ignores `confirmed`: it counts at max(cap, charge) settled or not (E1), so an
+        unconfirmed figure above the cap must still count, never drop to the cap."""
+        if line is None:
             return True
-        return charge_unsettled(line["charged_usd"], line.get("charged_event_counts"), self.prices_of(run))
+        prices = self.prices_of(run)
+        if prices != COMPUTE and line.get("confirmed") is not True:
+            return True
+        return charge_unsettled(line["charged_usd"], line.get("charged_event_counts"), prices)
 
     def settled_charge(self, run: dict[str, Any]) -> float | None:
         """The run's charge for every total: None while its latest charge line is unsettled, else the

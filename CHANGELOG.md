@@ -33,7 +33,10 @@ All notable changes to nix-apify are recorded here. The format follows
   counts at its cap. Month-to-date therefore rises to the caps of this month's earlier runs until one
   `ledger reconcile` confirms them, and a run Apify no longer has (HTTP 404) stays at its cap. Earlier
   months are not re-read, so their `ledger`/`spend` totals show caps (display only). Not a `profiles.v1`
-  or transforms-grammar change.
+  or transforms-grammar change. A compute (own-Actor) line ignores `confirmed`: it still counts at
+  max(cap, charge), so an unconfirmed figure above its cap is never lowered to the cap.
+- **Rollback is one-way:** `ledger-entry.v1` refuses unknown keys, so an older CLI reads a ledger line
+  that carries `confirmed` as corrupt (exit 1). Do not downgrade past this change with a ledger it wrote.
 - `actor push-check` ran the tests with `python` from `PATH`, which the CLI's own wrapper shadows with an
   interpreter that has no pytest; it now uses `$NIX_APIFY_TEST_PYTHON` when set (mkConsumer sets it).
 - ISO-8601 output zero-pads years < 1000 on Linux (now matches macOS): one `iso_utc` helper formats

@@ -1225,6 +1225,7 @@ def test_monthly_check_counts_an_unsettled_run_at_its_cap(
 
 def test_cli_reconcile_reports_settle_counts(consumer, ledger, stub_api, monkeypatch, capsys):
     monkeypatch.setattr("nix_apify.cli.utc_now", lambda: NOW)
+    monkeypatch.setattr("nix_apify.runner.SETTLE_S", 0.0)  # the moved figure's re-read: no real wait
     monkeypatch.setenv("APIFY_TOKEN", "tok-test")
     monkeypatch.setenv("NIX_APIFY_API_BASE", stub_api.base)
     ledger.append(_started(RUN_ID, ts="2026-12-02T00:00:00Z"))
