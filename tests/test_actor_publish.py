@@ -310,3 +310,60 @@ def test_readme_candidate_outside_root_is_skipped_for_in_root_one(root):
     p = root / ".actor" / "actor.json"
     p.write_text(json.dumps({**json.loads(p.read_text()), "readme": "README.md"}), encoding="utf-8")
     assert check(root) == []
+
+
+# ---- actor push with [publish] intent = "store": the Store rules gate the push too (final review I2) ------
+def pushable(root, intent="store"):
+    edit_toml(root, 'intent = "store"', f'intent = "{intent}"')
+    p = root / "actor.toml"
+    p.write_text(p.read_text() + '\n[secrets]\napify_token_item = "apify:token"\n', encoding="utf-8")
+    git(root, "add", "-A")
+
+
+def push(root):
+    calls = []
+
+    def apify(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+
+    return actor.push(root, run=apify, tests_run=ok_run), calls
+
+
+def test_store_push_green_invokes_apify(root):
+    pushable(root)
+    code, calls = push(root)
+    assert code == 0 and calls == [["secret", "exec", "APIFY_TOKEN=apify:token", "--", "apify", "push"]]
+
+
+@pytest.mark.parametrize(
+    ("breakage", "needle"),
+    [
+        (
+            lambda r: (r / "README.md").write_text(README.replace("## Legal\n", ""), encoding="utf-8"),
+            "## Legal",
+        ),
+        (lambda r: edit_toml(r, "enabled = true", "enabled = false"), "[pricing] enabled"),
+        (lambda r: edit_toml(r, "generic = true", "generic = false"), "generic"),
+        (
+            lambda r: (r / ".actor" / "pay_per_event.json").write_text('{"a": {"eventPriceUsd": 0}}'),
+            "event a",
+        ),
+    ],
+)
+def test_store_push_refuses_on_a_store_problem_and_never_starts_apify(root, breakage, needle, capsys):
+    pushable(root)
+    breakage(root)
+    git(root, "add", "-A")
+    code, calls = push(root)
+    assert code == actor.EXIT_USAGE and calls == []
+    assert needle in capsys.readouterr().err
+
+
+def test_private_push_skips_the_store_rules(root):
+    pushable(root, intent="private")
+    (root / "README.md").write_text("# no Store sections\n", encoding="utf-8")
+    edit_toml(root, "generic = true", "generic = false")
+    git(root, "add", "-A")
+    code, calls = push(root)
+    assert code == 0 and len(calls) == 1

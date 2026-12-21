@@ -185,8 +185,9 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     )
     pp = acs.add_parser(
         "push",
-        help="push-check, then `secret exec APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; "
-        "a failed check exits 2 and never starts apify",
+        help="push-check (plus publish-check's Store rules when [publish] intent = store), then `secret exec "
+        "APIFY_TOKEN=<actor.toml [secrets] apify_token_item> -- apify push`; a failed check exits 2 and never "
+        "starts apify",
     )
     pp.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
     cm = sub.add_parser(

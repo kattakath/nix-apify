@@ -419,9 +419,13 @@ def _unrenamed_problems(root: Path) -> list[str]:
 def push(root: Path, run: _RunFn = subprocess.run, *, tests_run: _RunFn = subprocess.run) -> int:
     """push-check, then `secret exec APIFY_TOKEN=<item> -- apify push`. Any problem prints and returns 2 with
     `apify` never started. `secret` reads the token from the Keychain by item NAME; it never reaches this
-    process. Also refuses an Actor still named as its template (_unrenamed_problems)."""
+    process. Also refuses an Actor still named as its template (_unrenamed_problems), and, with `[publish]
+    intent = "store"`, one that breaks publish-check's Store rules (README, generic, pricing, personal data)."""
     problems, manifest = _check(root, tests_run)
     problems += _unrenamed_problems(root)
+    if manifest is not None and manifest.publish_intent == "store":
+        # a push builds the tag Store users run once the Actor is listed: the Store rules gate it too
+        problems += _readme_problems(root) + _store_problems(root, manifest)
     item = manifest.apify_token_item if manifest else None
     if not problems and not item:
         problems.append("actor.toml: [secrets] apify_token_item is required to push")
@@ -570,6 +574,13 @@ def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
         return problems  # actor.toml itself is unusable; load_manifest's problem is already listed
     if manifest.publish_intent != "store":
         problems.append("publish intent is not store")
+    return problems + _store_problems(root, manifest)
+
+
+def _store_problems(root: Path, manifest: Manifest) -> list[str]:
+    """The Store rules beyond push-check and the README: generic, no target sites, every event priced, no
+    personal-data field names. publish-check and a `store`-intent push share them (one source)."""
+    problems: list[str] = []
     if manifest.generic is not True:
         problems.append("actor.toml: [publish] generic must be true (no single named target site)")
     if manifest.target_sites:
