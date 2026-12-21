@@ -433,6 +433,10 @@ def test_load_manifest(tmp_path):
         "[contract]\nname = '.hidden'\n",
         '[contract]\nname = "a\\nb"\n',
         '[contract]\nname = "a\\\\b"\n',
+        '[contract]\nname = "widget.v1\\n"\n',  # a trailing newline: `$` in a schema pattern lets it by
+        "[contract]\nname = 'a/b'\n",
+        "[contract]\nname = '-x'\n",
+        "[contract]\nname = 'a b'\n",
         "[contract]\nname = 'ok'\n[publish]\nintent = 'nope'\n",
         "[contract]\nname = 'ok'\n[actor]\nname = 'Bad Name'\n",
         "[contract]\nname = 'ok'\n[pricing]\nenabled = 'yes'\n",

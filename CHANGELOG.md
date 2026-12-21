@@ -26,6 +26,13 @@ All notable changes to nix-apify are recorded here. The format follows
   explicitly instead of `strftime("%Y")`, which glibc does not pad. An output change on Linux only; the
   `iso8601` and `relative_ago` transforms, timestamps and month keys all use it.
 
+### Changed
+
+- `actor-profile.v1` `record` and `actor-manifest.v1` `[contract] name` must be a plain file name,
+  `^[A-Za-z0-9][A-Za-z0-9._-]*$` (no separator, no leading dot, no space; a trailing newline is refused
+  too): the name becomes `records/<name>.json` and a directory under the data root. One rule
+  (`profile.RECORD_RE`) for both, pinned to both schemas by a test. A name outside it no longer loads (exit 2).
+
 ### Notes
 
 - Numbers in the export are plain JSON numbers and may be written in exponent form (for example `5e-05`):

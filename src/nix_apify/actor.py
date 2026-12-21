@@ -26,6 +26,7 @@ import jsonschema
 
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
+from nix_apify.profile import RECORD_RE
 
 DATASET_SCHEMA = Path(".actor") / "dataset_schema.json"
 _ACTOR_NAME = re.compile(r"[a-z0-9-]{3,63}")
@@ -45,11 +46,8 @@ class Manifest:
     apify_token_item: str | None = None
 
 
-def _bad_name(name: str, *, path_part: bool) -> bool:
-    """A control character, or (for a file name) a separator or a leading dot, which could leave `records/`."""
-    if any(ord(c) < 32 or ord(c) == 127 for c in name):
-        return True
-    return path_part and ("/" in name or "\\" in name or name.startswith("."))
+def _control(name: str) -> bool:
+    return any(ord(c) < 32 or ord(c) == 127 for c in name)
 
 
 def load_manifest(root: Path) -> Manifest:
@@ -74,9 +72,9 @@ def load_manifest(root: Path) -> Manifest:
         raise HarnessError(EXIT_USAGE, f"actor.toml: {found}")
     contract, actor_sec = raw["contract"]["name"], raw.get("actor", {})
     item = raw.get("secrets", {}).get("apify_token_item")
-    if _bad_name(contract, path_part=True):
+    if not RECORD_RE.fullmatch(contract):  # the profile's rule (one source): a plain file name
         raise HarnessError(EXIT_USAGE, "actor.toml: [contract] name must be a plain record contract name")
-    if item is not None and _bad_name(item, path_part=False):
+    if item is not None and _control(item):
         raise HarnessError(EXIT_USAGE, "actor.toml: [secrets] apify_token_item has a control character")
     if "name" in actor_sec and not _ACTOR_NAME.fullmatch(actor_sec["name"]):
         raise HarnessError(EXIT_USAGE, "actor.toml: [actor] name must match ^[a-z0-9-]{3,63}$")

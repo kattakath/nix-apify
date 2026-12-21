@@ -77,6 +77,10 @@ def _validate(raw: Any, schema_name: str, label: str) -> None:
 # A pinned build NUMBER, never a moving tag (R40). The schemas carry the same pattern (a test keeps them
 # equal); this fullmatch also refuses what `re.search` lets through (a trailing newline).
 BUILD_RE = re.compile(r"[0-9]+\.[0-9]+(\.[0-9]+)?")
+# A record contract name: a plain file name (records/<name>.json, and a directory under the data root), so
+# no separator, no leading dot, no control character. The profile and manifest schemas carry the same
+# pattern (a test keeps them equal); the fullmatch also refuses a trailing newline.
+RECORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def _pinned(value: str, label: str) -> None:
@@ -119,6 +123,8 @@ def load_profile(path: Path) -> Profile:
     raw = _read(path, tomllib.loads, "TOML")
     _validate(raw, "actor-profile.v1.json", path.name)
     _pinned(raw["build"], f"{path.name}: build")
+    if not RECORD_RE.fullmatch(raw["record"]):
+        raise HarnessError(EXIT_USAGE, f"{path.name}: record must be a plain record contract name")
     mapping = dict(raw["map"])
     drop = list(mapping.pop("drop", {}).get("fields", []))
     inp = raw["input"]
