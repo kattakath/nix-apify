@@ -1,25 +1,35 @@
 {
-  "actor_id": "OwnWdgAct0000001",
   "actor": "example-owner/own-widget",
-  "build_number": "0.1.4",
+  "actor_id": "OwnWdgAct0000001",
   "build_id": "OwnWdgBuild00001",
-  "pricing_model": "COMPUTE",
-  "events": {},
-  "price_tier": "FLAT",
-  "start_fee_usd": 0,
-  "minimal_max_total_charge_usd": null,
+  "build_number": "0.1.4",
   "compute_unit_usd": 0.4,
-  "owner_user_id": "wdgUser00000001",
-  "input_schema_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
-  "output_schema_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "events": {},
   "input_schema": {
-    "title": "Own widget input",
-    "type": "object",
     "properties": {
-      "startUrls": { "type": "array", "items": { "type": "string" } },
-      "maxPages": { "type": "integer", "minimum": 1 }
-    }
+      "maxPages": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "startUrls": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
   },
-  "output_fields": ["id"],
-  "locked_at": "2026-12-11T09:30:00Z"
+  "input_schema_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "lock_version": 2,
+  "locked_at": "2026-12-11T09:30:00Z",
+  "minimal_max_total_charge_usd": null,
+  "output_fields": [
+    "id"
+  ],
+  "output_schema_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "owner_user_id": "wdgUser00000001",
+  "price_tier": "FLAT",
+  "pricing_model": "COMPUTE",
+  "start_fee_usd": 0
 }

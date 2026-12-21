@@ -31,8 +31,9 @@ from nix_apify.pricing import (
     resolve_events,
     start_fee,
 )
-from nix_apify.profile import Lock, load_lock, load_profile, validate_against_lock
+from nix_apify.profile import Lock, load_lock, load_profile, lock_text, validate_against_lock
 from nix_apify.runner import ts, utc_now
+from nix_apify.schema_scrub import LOCK_VERSION, scrub_schema
 
 DEFAULT_CAP_USD = "0.50"
 DRIFT_FIELDS = (
@@ -312,14 +313,15 @@ def add(
     fields = _output_fields(dataset)
 
     lock = {
+        "lock_version": LOCK_VERSION,
         "actor_id": str(actor.get("id") or ""),
         "actor": full_name,
         "build_number": str(tagged["buildNumber"]),
         "build_id": str(tagged["buildId"]),
         **pricing,
-        "input_schema_sha256": _canonical_hash(input_schema),
+        "input_schema_sha256": _canonical_hash(input_schema),  # the FULL upstream schema: the drift check's
         "output_schema_sha256": _canonical_hash(dataset),
-        "input_schema": input_schema,
+        "input_schema": scrub_schema(input_schema),  # its validation core only: upstream prose stays out
         "output_fields": fields,
         "locked_at": ts(now),
     }
@@ -328,14 +330,14 @@ def add(
     toml_text = _render_toml(
         full_name, lock["build_number"], slug, list(lock["events"]), knobs, aliases, fields, sizing
     )
-    lock_text = json.dumps(lock, sort_keys=True, indent=2) + "\n"
+    lock_json = lock_text(lock)
 
     actors_dir.mkdir(parents=True, exist_ok=True)
     toml_tmp = lock_tmp = None
     try:
         toml_tmp, lock_tmp = (
             _tmp(actors_dir, toml_text, ".toml.tmp"),
-            _tmp(actors_dir, lock_text, ".json.tmp"),
+            _tmp(actors_dir, lock_json, ".json.tmp"),
         )
         validate_against_lock(load_profile(Path(toml_tmp)), load_lock(Path(lock_tmp)))  # the draft must load
         os.replace(lock_tmp, lock_path)

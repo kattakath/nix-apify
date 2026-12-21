@@ -86,5 +86,9 @@ from here.
 - A compute-unit price (`compute_unit_usd`, in `harness.toml` and the lock) is **operator config**, not
   personal data: it is the plan price the caps are computed from, and it reads the same for anyone on that
   plan.
+- Upstream schema **prose** is not tracked (operator decision, 2026-12-21; `actor-lock.v2`): titles,
+  descriptions, examples, prefills, enum titles and text defaults can name real people, so a lock keeps
+  only the input schema's validation core (types, enums, bounds, patterns, field names, numeric or
+  boolean defaults) plus the hash of the full upstream schema for drift.
 - Neither is a credential. Tokens still never enter a repo: `actor push` and `refresh` read them by
   Keychain item name only.

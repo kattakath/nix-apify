@@ -137,6 +137,7 @@ Do not edit. `my-actors cli spec --format md --check <this file>` fails on drift
 |---|---|---|---|
 | `slug` | value |  |  |
 | `--json` | flag |  |  |
+| `--rewrite-lock` | flag |  | first migrate each lock to actor-lock.v2, offline: keep only the validation core of its input schema (no upstream titles, descriptions, examples or prefills) and keep every other field, the drift hash included; then check as usual |
 
 ### `profile validate`
 

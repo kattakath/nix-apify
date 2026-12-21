@@ -19,7 +19,7 @@ from nix_apify.filter import check_hold, preflight, preflight_filter
 from nix_apify.ledger import Ledger, Prices, prices_of_lock
 from nix_apify.normalize import normalize_run
 from nix_apify.plan import load_plan, make_plan, write_plan
-from nix_apify.profile import load_lock, load_profile, profile_slugs, validate_profile
+from nix_apify.profile import load_lock, load_profile, profile_slugs, rewrite_lock, validate_profile
 from nix_apify.profile_add import add as profile_add
 from nix_apify.profile_add import check as profile_check
 from nix_apify.runner import (
@@ -33,6 +33,7 @@ from nix_apify.runner import (
     utc_now,
 )
 from nix_apify.schema_errors import violations
+from nix_apify.schema_scrub import LOCK_VERSION
 from nix_apify.transforms import month_key
 
 DEFAULT_PROG = "nix-apify"
@@ -118,6 +119,13 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     pa.add_argument("--json", action="store_true")
     pc = pfs.add_parser("check", help="compare locks with the live Actors (exit 5 on drift)")
     pc.add_argument("slugs", nargs="*", metavar="slug")
+    pc.add_argument(
+        "--rewrite-lock",
+        action="store_true",
+        help="first migrate each lock to actor-lock.v2, offline: keep only the validation core of its input "
+        "schema (no upstream titles, descriptions, examples or prefills) and keep every other field, the "
+        "drift hash included; then check as usual",
+    )
     pc.add_argument("--json", action="store_true")
     pv = pfs.add_parser(
         "validate",
@@ -503,6 +511,11 @@ def cmd_profile(args: argparse.Namespace) -> int:
         )
         if not slugs:  # nothing to check: no network, so no token needed
             return _emit(args, {"checked": 0, "drift": {}, "drift_total": 0}, ["no locks found"])
+        if args.rewrite_lock:  # offline, before the token is needed: a migration never waits on the network
+            for slug in slugs:
+                lock_path = actors / f"{slug}.lock.json"
+                if rewrite_lock(lock_path):
+                    print(f"rewrote {lock_path.name} (actor-lock.v{LOCK_VERSION})", file=sys.stderr)
     api = _api(harness)
     if args.profile_command == "add":
         toml_path, lock_path = profile_add(

@@ -14,7 +14,7 @@ from nix_apify import cli
 from nix_apify.config import schema_path
 from nix_apify.cost import projected_max
 from nix_apify.errors import EXIT_OK, EXIT_USAGE
-from nix_apify.profile import load_lock, load_profile, profile_slugs
+from nix_apify.profile import load_lock, load_profile, profile_slugs, rewrite_lock
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "example_consumer"
@@ -70,6 +70,32 @@ def test_export_validates_and_carries_the_profiles(consumer, capsys):
     assert alpha["cost"]["cap_usd_per_run"] == 0.5
     assert alpha["cost"]["price_tier"] == "FLAT"
     assert alpha["cost"]["events"] == {"result": {"title": "widget-result", "price_usd": 0.001}}
+
+
+def _without_commit(text: str) -> str:
+    doc = json.loads(text)
+    doc.pop("source_commit")
+    return json.dumps(doc, sort_keys=True, indent=2)
+
+
+def test_export_is_byte_identical_across_the_lock_v2_migration(consumer, capsys):
+    # actor-lock.v2 drops upstream prose from the lock's input_schema: profiles.v1 must not move
+    export(consumer)
+    migrated = capsys.readouterr().out
+    for lock_path in sorted((consumer / "actors").glob("*.lock.json")):  # back to a v1 lock with prose
+        raw = json.loads(lock_path.read_text())
+        raw.pop("lock_version")
+        schema = raw["input_schema"]
+        schema.update(title="An upstream title", description="Upstream prose")
+        for prop in schema.get("properties", {}).values():
+            prop.update(title="t", description="d", prefill="p", examples=["e"], editor="textfield")
+        lock_path.write_text(json.dumps(raw, sort_keys=True, indent=2) + "\n")
+    git(consumer, "commit", "-qam", "v1 locks")
+    for lock_path in sorted((consumer / "actors").glob("*.lock.json")):
+        assert rewrite_lock(lock_path) is True
+    git(consumer, "commit", "-qam", "rewritten")
+    export(consumer)
+    assert _without_commit(capsys.readouterr().out) == _without_commit(migrated)
 
 
 def test_export_is_byte_identical_and_canonical(consumer, capsys):

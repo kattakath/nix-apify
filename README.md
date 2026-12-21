@@ -31,8 +31,10 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
 - **Pay-per-event only (for other people's Actors).** Any other pricing model, or platform usage billed to the user, is refused
   (exit 4). So is an Actor the token's user owns (exit 4, `use profile add --mode compute`), checked via
   `GET /users/me` at `profile add` and before every pay-per-event run: your own Actor runs in compute mode
-  always. A lock records the pinned build number (never a tag such as `latest`), the Actor's id,
-  schemas, prices and minimum charge cap; `profile check` reports drift (exit 5), and every paid run
+  always. A lock (`actor-lock.v2`) records the pinned build number (never a tag such as `latest`), the
+  Actor's id, prices and minimum charge cap, the hash of each upstream schema, and only the validation
+  core of the input schema (no upstream titles, descriptions, examples or prefills, which can name
+  people; migrate a v1 lock with `profile check --rewrite-lock`); `profile check` reports drift (exit 5), and every paid run
   re-checks the live Actor's id and prices before it starts.
 - **Your own Actors: a compute cap.** A run of an Actor the token's user owns is billed as compute,
   where `maxTotalChargeUsd` does not bind, so it takes compute mode whatever its pricing model (pay-per-event

@@ -58,6 +58,7 @@ def test_profile_rejects_unknown_key(tmp_path):
 def test_lock_round_trip():
     lock = load_lock(LOCK)
     raw = json.loads(LOCK.read_text())
+    assert raw.pop("lock_version") == 2  # the file format, not a field of the loaded lock
     # a PPE lock carries no compute fields; they load as None
     compute_only = {"compute_unit_usd": None, "owner_user_id": None}
     assert dataclasses.asdict(lock) == {**raw, **compute_only}
@@ -188,8 +189,11 @@ def test_build_pattern_one_source():
     from nix_apify.profile import BUILD_RE
 
     profile = json.loads(schema_path("actor-profile.v1.json").read_text())["properties"]["build"]
-    lock = json.loads(schema_path("actor-lock.v1.json").read_text())["properties"]["build_number"]
-    assert profile["pattern"] == lock["pattern"] == "^" + BUILD_RE.pattern + "$"
+    v1, v2 = (
+        json.loads(schema_path(f"actor-lock.v{n}.json").read_text())["properties"]["build_number"]
+        for n in (1, 2)
+    )
+    assert profile["pattern"] == v1["pattern"] == v2["pattern"] == "^" + BUILD_RE.pattern + "$"
 
 
 def test_record_name_pattern_one_source():

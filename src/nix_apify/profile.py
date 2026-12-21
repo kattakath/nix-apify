@@ -1,9 +1,12 @@
-"""Actor profile (TOML) and lock (JSON) loaders, validated against schemas/*.v1.json."""
+"""Actor profile (TOML) and lock (JSON) loaders, validated against schemas/ (actor-profile.v1,
+actor-lock.v2)."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +17,7 @@ import jsonschema
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.pricing import COMPUTE, PPE
+from nix_apify.schema_scrub import LOCK_VERSION, scrub_schema
 from nix_apify.transforms import TransformError, parse_spec, source_paths
 
 # a profile's [cost] mode -> the lock pricing_model it must sit on
@@ -148,11 +152,28 @@ def load_profile(path: Path) -> Profile:
     )
 
 
+LOCK_SCHEMA = f"actor-lock.v{LOCK_VERSION}.json"
+
+
+def _slug_of_lock(path: Path) -> str:
+    return path.name.removesuffix(".lock.json")
+
+
 def load_lock(path: Path) -> Lock:
+    """An actor-lock.v2 file. A v1 lock (no lock_version), or a lock whose input_schema still carries
+    upstream prose, exits 2 naming the offline migration (`profile check --rewrite-lock <slug>`)."""
     path = Path(path)
     raw = _read(path, json.loads, "JSON")
-    _validate(raw, "actor-lock.v1.json", path.name)
+    migrate = f"run `profile check --rewrite-lock {_slug_of_lock(path)}`"
+    if isinstance(raw, dict) and "lock_version" not in raw:
+        raise HarnessError(EXIT_USAGE, f"{path.name}: an actor-lock.v1 lock: {migrate}")
+    _validate(raw, LOCK_SCHEMA, path.name)
+    if scrub_schema(raw["input_schema"]) != raw["input_schema"]:
+        raise HarnessError(
+            EXIT_USAGE, f"{path.name}: input_schema carries more than its validation core: {migrate}"
+        )
     _pinned(raw["build_number"], f"{path.name}: build_number")
+    raw = {k: v for k, v in raw.items() if k != "lock_version"}
     return Lock(
         **{
             **raw,
@@ -165,6 +186,37 @@ def load_lock(path: Path) -> Lock:
             ),
         }
     )
+
+
+def lock_text(lock: dict[str, Any]) -> str:
+    """The one on-disk form of a lock: sorted keys, indent 2, trailing newline."""
+    return json.dumps(lock, sort_keys=True, indent=2) + "\n"
+
+
+def rewrite_lock(path: Path) -> bool:
+    """Migrate one lock to actor-lock.v2 offline: scrub its input_schema to the validation core and set
+    lock_version. Every other field, the drift hash of the full upstream schema included, is kept as is.
+    A v1 lock must be a valid v1 lock first (exit 2, nothing written). Atomic; True when the file changed."""
+    path = Path(path)
+    raw = _read(path, json.loads, "JSON")
+    if isinstance(raw, dict) and "lock_version" not in raw:
+        _validate(raw, "actor-lock.v1.json", path.name)
+    elif not isinstance(raw, dict) or not isinstance(raw.get("input_schema"), dict):
+        _validate(raw, LOCK_SCHEMA, path.name)  # names the problem
+    new = {**raw, "lock_version": LOCK_VERSION, "input_schema": scrub_schema(raw["input_schema"])}
+    _validate(new, LOCK_SCHEMA, path.name)
+    text = lock_text(new)
+    if text == path.read_text(encoding="utf-8"):
+        return False
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".lock-", suffix=".json.tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    return True
 
 
 def profile_slugs(actors: Path) -> list[str]:

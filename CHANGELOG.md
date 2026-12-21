@@ -52,6 +52,26 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Changed
 
+- **Lock format `actor-lock.v2` (migration required):** a lock no longer stores the upstream input
+  schema's prose (titles, descriptions, examples, prefills, enum titles, editor hints, text defaults),
+  which can name real people. `input_schema` keeps only its validation core: validation keywords and their
+  subschemas, field names, enum values, and a `default` only when it is a number or a boolean. It accepts
+  and rejects the same inputs as the full schema (unknown keywords are ignored by the validator), unless
+  a `$ref` points into a dropped part of the schema (Apify input schemas rarely use `$ref`). `input_schema_sha256` is still the hash of the
+  FULL upstream schema, so `profile check` drift is unchanged. Locks gain a required `"lock_version": 2`;
+  `schemas/actor-lock.v2.json` is the new contract (v1 stays shipped, for the migration).
+- **Migration:** a v1 lock now exits 2 with `run profile check --rewrite-lock <slug>`. That flag rewrites
+  each named lock (or every lock) OFFLINE before the live check (no token needed for the rewrite):
+  scrub, set the version, keep every other field byte-for-byte in value; a second run changes nothing.
+  Validation strings stay verbatim (validation needs them): `enum` and `const` values, `pattern`,
+  `format`, `$id`/`$ref`/`$anchor`, and field names; scan the rewritten locks for them before committing.
+  The rewrite also writes the canonical key order (`profile add`'s), so a hand-edited lock shows a
+  whole-file diff. `--rewrite-lock` exits with the live check's code (2 without a token, 5 on drift)
+  even when the rewrite succeeded. A v2 lock whose `input_schema` is not already its own scrub is refused
+  too (exit 2, same message).
+- **Not a `profiles.v1` or map-grammar change:** `profiles export` never reads `input_schema`; its output
+  is byte-identical across the migration (tested). **Rollback is one-way:** an older core refuses a v2
+  lock (exit 2, unknown `lock_version`).
 - `actor publish-check` (and a `store`-intent `actor push`) also refuses personal-data field names in the
   Actor's input schema (`.actor/input_schema.json` `properties`, at any depth), with the same normalised
   denylist as the record contract; the problem names the file and JSON pointer only.
