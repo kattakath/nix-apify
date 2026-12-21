@@ -48,6 +48,7 @@ from nix_apify.profile import (
     profile_slugs,
     validate_profile,
 )
+from nix_apify.schema_scrub import WIRE_EDITORS
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,11 @@ def pipeline_names(root: Path) -> list[str]:
 def _url_item(name: str, profile: Profile, lock: Lock) -> str:
     alias = profile.aliases["urls"]
     prop = (lock.input_schema.get("properties") or {}).get(alias)
-    items = prop.get("items") if isinstance(prop, dict) else None
+    prop = prop if isinstance(prop, dict) else {}
+    editor = prop.get("editor")
+    if isinstance(editor, str) and editor in WIRE_EDITORS:  # the editor fixes the wire shape: it wins
+        return WIRE_EDITORS[editor]
+    items = prop.get("items")
     kind = items.get("type") if isinstance(items, dict) else None
     if kind == "string":
         return "string"
@@ -76,7 +81,9 @@ def _url_item(name: str, profile: Profile, lock: Lock) -> str:
         return "request"
     raise HarnessError(
         EXIT_USAGE,
-        f"pipeline {name}: {profile.slug}'s urls alias {alias!r} must take an array of strings or of objects",
+        f"pipeline {name}: {profile.slug}'s urls alias {alias!r} must take an array of strings or of objects "
+        f"(items.type, or editor {sorted(WIRE_EDITORS)}); a lock written before the editor was kept may "
+        f"have lost it: refresh it from its build with `profile repin {profile.slug} --build {lock.build_number}`",
     )
 
 

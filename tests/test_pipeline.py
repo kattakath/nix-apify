@@ -194,3 +194,37 @@ def test_golden_cases_use_the_exported_pipeline_shape():
         assert {k: pipeline["gate"][k] for k in ("stage", "order")} == {
             k: shape["gate"][k] for k in ("stage", "order")
         }
+
+
+@pytest.mark.parametrize(
+    "editor, kind",
+    [("stringList", "string"), ("requestListSources", "request")],
+)
+def test_url_item_from_the_editor_when_the_array_has_no_items(consumer, editor, kind):
+    lock = consumer / "actors" / "gamma.lock.json"
+    raw = json.loads(lock.read_text())
+    prop = raw["input_schema"]["properties"]["startUrls"]
+    prop.pop("items", None)
+    prop["editor"] = editor
+    lock.write_text(json.dumps(raw))
+    assert _load(consumer).rules.url_item == kind
+
+
+def test_the_editor_wins_over_items_type(consumer):
+    lock = consumer / "actors" / "gamma.lock.json"
+    raw = json.loads(lock.read_text())
+    prop = raw["input_schema"]["properties"]["startUrls"]
+    prop["items"], prop["editor"] = {"type": "string"}, "requestListSources"
+    lock.write_text(json.dumps(raw))
+    assert _load(consumer).rules.url_item == "request"
+
+
+def test_no_editor_and_no_items_names_the_repin_command(consumer):
+    lock = consumer / "actors" / "gamma.lock.json"
+    raw = json.loads(lock.read_text())
+    raw["input_schema"]["properties"]["startUrls"] = {"type": "array"}
+    lock.write_text(json.dumps(raw))
+    with pytest.raises(HarnessError) as e:
+        _load(consumer)
+    assert e.value.code == EXIT_USAGE
+    assert f"profile repin gamma --build {raw['build_number']}" in e.value.msg

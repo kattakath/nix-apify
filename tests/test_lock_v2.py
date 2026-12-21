@@ -292,3 +292,27 @@ def test_cli_rewrite_lock_runs_before_the_token_is_needed(tmp_path, monkeypatch,
     assert code == EXIT_USAGE  # the live check needs the token; the offline rewrite already happened
     assert json.loads(path.read_text())["lock_version"] == LOCK_VERSION
     assert "rewrote widget-finder.lock.json" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("editor", ["stringList", "requestListSources"])
+def test_scrub_keeps_an_editor_that_fixes_the_wire_shape(editor):
+    full = {"type": "object", "properties": {"u": {"type": "array", "editor": editor, "title": "Urls"}}}
+    assert scrub_schema(full) == {"type": "object", "properties": {"u": {"type": "array", "editor": editor}}}
+
+
+@pytest.mark.parametrize("editor", ["textfield", "json", "select", 7])
+def test_scrub_drops_every_other_editor(editor):
+    full = {"type": "object", "properties": {"u": {"type": "string", "editor": editor}}}
+    assert scrub_schema(full) == {"type": "object", "properties": {"u": {"type": "string"}}}
+
+
+def test_a_v1_lock_re_migrates_offline_keeping_the_wire_editor(tmp_path):
+    schema = {
+        "type": "object",
+        "properties": {"startUrls": {"type": "array", "editor": "stringList", "description": "x"}},
+    }
+    path = _v1_lock(tmp_path, schema)
+    assert rewrite_lock(path) is True
+    kept = json.loads(path.read_text())["input_schema"]["properties"]["startUrls"]
+    assert kept == {"type": "array", "editor": "stringList"}
+    assert load_lock(path).input_schema["properties"]["startUrls"]["editor"] == "stringList"

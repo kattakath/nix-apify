@@ -7,6 +7,16 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Changed
 
+- **Lock v2 keeps a wire-shape `editor`** (operator ruling 2026-12-21, consumer finding). The scrub now
+  keeps `editor` when it is `stringList` (an array of strings) or `requestListSources` (an array of
+  `{"url": ...}` objects), and still drops every other editor value. `jsonschema` ignores the keyword,
+  so validation is unchanged.
+  - `pipeline plan` reads the editor first, then falls back to `items.type`. An upstream urls array
+    declared only as `{"type": "array", "editor": "stringList"}` no longer refuses.
+  - The lock format is unchanged (still actor-lock.v2). `--rewrite-lock` re-migrates a v1 lock offline,
+    editor kept.
+  - An existing v2 lock has already lost its editor, and the full upstream schema is not stored. Refresh
+    it read-only with `profile repin <slug> --build <its build>`. The refusal names that exact command.
 - **Compatibility event: `[enrich]` gating moves to the merged line** (operator ruling 2026-12-21). It is
   a semantics change that external interpreters must mirror, and `profiles.v1` changes too.
   - **Before:** the merge consumed per-side records that had already been filtered and held. A listing-only

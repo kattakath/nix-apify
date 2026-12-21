@@ -9,6 +9,11 @@ kept schema accepts and rejects exactly what the full one does (a local `$ref` i
 keeps its scrubbed target; one into a non-schema is refused, exit 2). A string, array or object `default` is
 dropped: it can carry text and the core never reads one. Drift is still caught against the FULL upstream
 schema: the lock's `input_schema_sha256` is the hash of the schema as fetched, before this scrub.
+
+One editor hint is kept because it fixes the WIRE SHAPE of an array an upstream schema may leave without
+`items`: `editor` when its value is in WIRE_EDITORS (`stringList`: an array of strings;
+`requestListSources`: an array of `{"url": ...}` objects). Any other editor value is prose-adjacent UI and
+dropped. `jsonschema` ignores `editor`, so validation is unchanged.
 """
 
 from __future__ import annotations
@@ -20,6 +25,9 @@ from typing import Any
 from nix_apify.errors import EXIT_USAGE, HarnessError
 
 LOCK_VERSION = 2
+
+# editor value -> the url item kind an array with it takes (pipeline.py `_url_item` reads this)
+WIRE_EDITORS = {"stringList": "string", "requestListSources": "request"}
 
 _SUBSCHEMA = frozenset(
     {
@@ -148,6 +156,9 @@ def _scrub(node: Any) -> Any:
             out[key] = value
         elif key == "default":
             if _numeric_or_bool(value):
+                out[key] = value
+        elif key == "editor":
+            if isinstance(value, str) and value in WIRE_EDITORS:
                 out[key] = value
         elif key in _SUBSCHEMA:
             out[key] = [_scrub(v) for v in value] if isinstance(value, list) else _scrub(value)
