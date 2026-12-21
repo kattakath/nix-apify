@@ -22,7 +22,8 @@ from nix_apify.errors import EXIT_COST, EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, Ha
 
 DEFAULT_TIMEOUT_SECS = 300
 DEFAULT_MEMORY_MBYTES = 1024
-# Apify's run memory: a power of 2 from 128 MB to 32 GB (the profile schema carries the same list)
+# Apify's run memory: a power of 2 from 128 MB to 32,768 MB (the profile schema carries the same list, pinned
+# equal by a test). Source: https://docs.apify.com/actors/running/usage-and-resources (Memory limits)
 MEMORY_MBYTES = tuple(128 * 2**i for i in range(9))
 
 

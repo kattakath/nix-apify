@@ -38,9 +38,9 @@
             },
             "properties": {
               "cap_usd_per_run": {"type": "number", "minimum": 0},
-              "memory_mbytes": {"description": "COMPUTE only: the run memory sent on every run (MB).", "type": "integer", "minimum": 128},
+              "memory_mbytes": {"description": "COMPUTE only: the run memory sent on every run (MB).", "type": "integer", "enum": [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]},
               "timeout_secs": {"description": "COMPUTE only: the run timeout sent on every run; the server kills the run at it.", "type": "integer", "minimum": 1},
-              "compute_unit_usd": {"description": "COMPUTE only: the locked $ per compute unit (1 GB for 1 hour). Projection: memory_mbytes / 1024 x timeout_secs / 3600 x compute_unit_usd, rounded UP at 5 dp.", "type": "number", "minimum": 0},
+              "compute_unit_usd": {"description": "COMPUTE only: the locked $ per compute unit (1 GB for 1 hour). Projection: memory_mbytes / 1024 x timeout_secs / 3600 x compute_unit_usd, rounded UP at 5 dp.", "type": "number", "exclusiveMinimum": 0},
               "price_tier": {"type": "string", "minLength": 1},
               "start_usd": {"type": "number", "minimum": 0},
               "events": {

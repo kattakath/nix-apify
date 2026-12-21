@@ -48,3 +48,9 @@ All notable changes to nix-apify are recorded here. The format follows
   refused for every other tier. The projection is `memory_mbytes / 1024 x timeout_secs / 3600 x
   compute_unit_usd`, rounded UP at 5 dp (the core's own); an interpreter that starts a run sends
   `memory` and `timeout` as the only server-side bound. A document without them no longer validates.
+- **`profiles.v1` schema TIGHTENING (before any external pin):** the compute cost fields now follow the
+  lock's rules. `cost.compute_unit_usd` must be > 0 (was >= 0), and `cost.memory_mbytes` must be one of
+  Apify's run sizes (128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768; was any integer >= 128). A
+  consumer that relied on the looser values (a zero price, a size such as 1000) must update; `core` itself
+  never wrote them. `cost.timeout_secs` stays an integer >= 1. The enum is pinned equal to
+  `compute.MEMORY_MBYTES` by a test.

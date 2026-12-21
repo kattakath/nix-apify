@@ -245,3 +245,31 @@ def test_token_never_appears(consumer, capsys, monkeypatch):
     (consumer / "harness.toml").write_text((consumer / "harness.toml").read_text() + "# edit\n")
     export(consumer)
     assert "sentinel-token-value" not in capsys.readouterr().err
+
+
+def _cost_schema():
+    return SCHEMA["properties"]["profiles"]["additionalProperties"]["properties"]["cost"]
+
+
+def _compute_cost(**over):
+    cost = {"cap_usd_per_run": 0.1, "price_tier": "COMPUTE", "start_usd": 0.0, "events": {}}
+    return cost | {"memory_mbytes": 1024, "timeout_secs": 600, "compute_unit_usd": 0.4} | over
+
+
+def test_schema_accepts_a_valid_compute_cost():
+    jsonschema.Draft202012Validator(_cost_schema()).validate(_compute_cost())
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("compute_unit_usd", 0), ("memory_mbytes", 1000), ("timeout_secs", 0)],
+)
+def test_schema_refuses_compute_values_the_lock_refuses(field, value):
+    assert not jsonschema.Draft202012Validator(_cost_schema()).is_valid(_compute_cost(**{field: value}))
+
+
+def test_schema_memory_enum_is_the_compute_constant():
+    from nix_apify import compute
+
+    enum = _cost_schema()["properties"]["memory_mbytes"]["enum"]
+    assert tuple(enum) == compute.MEMORY_MBYTES
