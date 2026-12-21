@@ -556,11 +556,23 @@ def _personal(name: str) -> str | None:
     return None
 
 
-def _personal_fields(node: Any, out: list[str]) -> None:
-    """Names under every `properties` map, at any depth; the field name is schema-supplied, so safe to print."""
+def _personal_pointers(node: Any) -> Iterator[str]:
+    """JSON pointers of the names under every `properties` map, at any depth, that match the denylist; a
+    pointer carries schema-supplied field names only, never a value."""
     for parts, key, name_map in _schema_keys(node, []):
         if name_map == "properties" and _personal(key):
-            out.append(f"personal-data field name at {_pointer(parts)}")
+            yield _pointer(parts)
+
+
+def _personal_fields(node: Any, out: list[str]) -> None:
+    out += [f"personal-data field name at {p}" for p in _personal_pointers(node)]
+
+
+def _input_personal_fields(root: Path, out: list[str]) -> None:
+    """The same denylist on the Actor's input schema; an unreadable file is push-check's problem, not ours."""
+    rel = ".actor/input_schema.json"
+    doc, _ = _read_json_object(root, rel)
+    out += [f"{rel}:{p}: personal-data field name" for p in _personal_pointers(doc)]
 
 
 def publish_check(root: Path, run: _RunFn = subprocess.run) -> list[str]:
@@ -586,4 +598,5 @@ def _store_problems(root: Path, manifest: Manifest) -> list[str]:
     problems += _pricing_problems(root, manifest)
     with contextlib.suppress(HarnessError):  # an unreadable contract is already reported by push-check
         _personal_fields(_load_contract(root, manifest.contract_name), problems)
+    _input_personal_fields(root, problems)
     return problems

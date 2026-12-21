@@ -223,6 +223,53 @@ def test_personal_data_field_refused(root, name):
     assert any(f"/properties/{name}" in x and "personal-data" in x for x in check(root))
 
 
+def set_input_props(root, props):
+    p = root / ".actor" / "input_schema.json"
+    doc = json.loads(p.read_text())
+    doc["properties"] = props
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    seal(root)
+
+
+@pytest.mark.parametrize("name", ["dateOfBirth", "email2", "contact-email", "birthday", "phone"])
+def test_personal_data_input_property_refused(root, name):
+    set_input_props(root, {"startUrls": {"type": "array"}, name: {"type": "string"}})
+    want = f".actor/input_schema.json:/properties/{name}: personal-data field name"
+    assert want in check(root)
+
+
+def test_personal_data_nested_input_property_pointer(root):
+    set_input_props(
+        root,
+        {"filters": {"type": "object", "properties": {"contactEmail": {"type": "string"}}}},
+    )
+    want = ".actor/input_schema.json:/properties/filters/properties/contactEmail: personal-data field name"
+    assert want in check(root)
+
+
+def test_ordinary_input_passes(root):
+    set_input_props(root, {"startUrls": {"type": "array"}, "maxPages": {"type": "integer"}})
+    assert not any("personal-data" in x for x in check(root))
+
+
+def test_input_property_values_are_never_echoed(root):
+    set_input_props(root, {"x": {"type": "string", "default": "jane@example.invalid", "enum": ["email"]}})
+    assert not any("personal-data" in x for x in check(root))
+
+
+@pytest.mark.parametrize("state", ["missing", "unreadable"])
+def test_unreadable_input_schema_is_reported_once_as_before(root, state):
+    p = root / ".actor" / "input_schema.json"
+    if state == "missing":
+        p.unlink()
+    else:
+        p.write_text("{not json", encoding="utf-8")
+    seal(root)
+    problems = check(root)
+    assert sum("input_schema.json" in x for x in problems) == 1
+    assert not any("personal-data" in x for x in problems)
+
+
 def test_personal_data_nested_names_pointer(root):
     set_props(
         root,

@@ -28,6 +28,9 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Changed
 
+- `actor publish-check` (and a `store`-intent `actor push`) also refuses personal-data field names in the
+  Actor's input schema (`.actor/input_schema.json` `properties`, at any depth), with the same normalised
+  denylist as the record contract; the problem names the file and JSON pointer only.
 - `actor-profile.v1` `record` and `actor-manifest.v1` `[contract] name` must be a plain file name,
   `^[A-Za-z0-9][A-Za-z0-9._-]*$` (no separator, no leading dot, no space; a trailing newline is refused
   too): the name becomes `records/<name>.json` and a directory under the data root. One rule

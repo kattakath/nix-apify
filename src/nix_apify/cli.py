@@ -177,7 +177,7 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         "publish-check",
         help="offline gate before any Store publish: everything push-check checks, plus README sections, "
         "intent store, generic with no target sites, every pay-per-event event priced, no personal-data "
-        "field names; exit 2 lists the problems",
+        "field names (record contract and input schema); exit 2 lists the problems",
     )
     pb.add_argument("--root", type=Path, default=Path("."), help="the Actor's root directory (default .)")
     pb.add_argument(
