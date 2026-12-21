@@ -177,6 +177,7 @@
             inherit pkgs;
             harness = ./templates/actor/harness.toml;
             actor = true;
+            testPythonPackages = ps: [ ps.httpx2 ]; # as templates/actor/flake.nix (the scratch init proves it)
           };
 
           # GOES RED WHEN: a template flake names a nix-apify lib function, a mkConsumer argument or a

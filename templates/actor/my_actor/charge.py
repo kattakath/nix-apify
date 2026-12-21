@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
+from typing import Any
 
 MANIFEST = Path(__file__).resolve().parent.parent / "actor.toml"  # copied into the image by the Dockerfile
 
@@ -18,10 +19,11 @@ def pricing_enabled(manifest: Path | None = None) -> bool:
         return tomllib.load(f).get("pricing", {}).get("enabled") is True
 
 
-async def charge(event: str, count: int = 1) -> None:
-    """Charge `count` of `event` (a key of .actor/pay_per_event.json); a no-op unless pricing is enabled."""
+async def charge(event: str, count: int = 1) -> Any:
+    """Charge `count` of `event` (a key of .actor/pay_per_event.json) and return the SDK's ChargeResult
+    (main() stops at its `event_charge_limit_reached`); a no-op returning None unless pricing is enabled."""
     if not pricing_enabled():
-        return
+        return None
     from apify import Actor  # the SDK exists only in the Actor's Docker image, never in the offline tests
 
-    await Actor.charge(event, count=count)
+    return await Actor.charge(event, count=count)

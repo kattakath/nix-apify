@@ -22,7 +22,9 @@ after editing either, run `my-actor claude-md` and commit both (`nix flake check
   https://github.com/apify/actor-templates/blob/a54e6087056a6b4cb058484d172b3d3fe60c58a4/templates/python-start/AGENTS.md
   (the template's AGENTS.md at that commit); where it says `apify push`, use `actor push`.
 - **nix-apify overlay:** `my_actor/main.py` (the SDK entry point: input, fetch, `Actor.push_data` of what
-  `extract()` returns, `await charge("item-extracted")` per record), `actor.toml` (manifest),
+  `extract()` returns, `await charge("item-extracted")` per record, stopping at the run's charge limit),
+  `my_actor/fetch.py` (SDK-free bounded fetching: every redirect hop must resolve to public addresses;
+  size, time and HTML-only bounds; keep fetching there), `actor.toml` (manifest),
   `records/item.v1.json` (the record contract),
   `my_actor/extract.py` (SDK-free logic), `my_actor/charge.py` (pay-per-event, off by default),
   `tests/` (offline), `harness.toml` + `actors/` (capped cloud test runs).
