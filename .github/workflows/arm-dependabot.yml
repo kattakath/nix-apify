@@ -1,0 +1,26 @@
+name: arm-dependabot
+
+# Thin caller. Why Dependabot PRs are armed from a schedule: kattakath/.github's
+# arm-dependabot.yml header.
+
+on:
+  schedule:
+    # Off the hour: GitHub delays and drops scheduled runs at peak. Dispatch to arm at once.
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: arm-dependabot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  arm:
+    uses: kattakath/.github/.github/workflows/arm-dependabot.yml@c3ee8525c92805251696f4c38c774cc3fc73054e # v1.2.1
+    with:
+      client-id: ${{ vars.CI_BOT_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
