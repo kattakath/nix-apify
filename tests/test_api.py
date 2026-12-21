@@ -4,7 +4,7 @@ import pytest
 from stub_api import fixture
 
 from nix_apify.api import ApifyApi, api_base_from_env, input_schema_of
-from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
+from nix_apify.errors import EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
 
 TOKEN = "tok-secret-123"
 
@@ -203,6 +203,25 @@ def test_me_failure_is_not_cached(stub_api):
         api.me()
     assert api.me()["id"] == "u1"
     assert len(stub_api.calls("GET", "/users/me")) == 2
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_me_unreadable_by_scope_exit_4(stub_api, status):
+    # issue #4 (ruling 2026-12-21, A): the owner check stays fail-closed, but says the scope is the cause
+    stub_api.register("GET", "/users/me", {"error": {"type": "x", "message": "no"}}, status=status)
+    with pytest.raises(HarnessError) as ei:
+        make(stub_api).me()
+    assert ei.value.code == EXIT_PRICING
+    assert ei.value.msg == "token cannot read /users/me (scope); the owner check needs it"
+    assert TOKEN not in ei.value.msg
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_me_other_failures_unchanged_exit_1(stub_api, status):
+    stub_api.register("GET", "/users/me", {"error": {"type": "x", "message": "no"}}, status=status)
+    with pytest.raises(HarnessError) as ei:
+        make(stub_api).me()
+    assert ei.value.code == EXIT_FAILURE
 
 
 def test_me_cache_hands_out_copies(stub_api):

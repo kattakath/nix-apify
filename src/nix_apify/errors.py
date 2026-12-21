@@ -17,7 +17,8 @@ EXIT_CODES: dict[int, str] = {
     EXIT_COST: "cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, "
     "or no limit to project from",
     EXIT_PRICING: "unsupported pricing (not pay-per-event, or platform usage billed to the user; "
-    "compute mode on an Actor the token's user does not own; pay-per-event mode on one it owns)",
+    "compute mode on an Actor the token's user does not own; pay-per-event mode on one it owns; "
+    "a token that cannot read /users/me for the owner check)",
     EXIT_DRIFT: "drift: the live Actor (or the profile) differs from its lock",
     EXIT_UPSTREAM: "the upstream run did not end SUCCEEDED",
     EXIT_FILTER: "the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid)",

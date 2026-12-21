@@ -256,6 +256,19 @@ def test_ppe_run_of_your_own_actor_exit_4_zero_posts(plan, profile, lock, harnes
     assert ledger.entries() == []
 
 
+def test_ppe_run_token_cannot_read_users_me_exit_4_zero_posts(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    # issue #4 (ruling 2026-12-21, A): fail closed with exit 4 and the scope named, never exit 1
+    _wire(stub_api)
+    stub_api.register("GET", "/users/me", {"error": {"type": "x", "message": "no"}}, status=403)
+    with pytest.raises(HarnessError) as e:
+        _go(plan, profile, lock, harness, api, ledger)
+    assert e.value.code == EXIT_PRICING and "/users/me (scope)" in e.value.msg
+    assert not stub_api.calls("POST", "/acts/AbCdEfGh12345678/runs")
+    assert ledger.entries() == []
+
+
 def test_two_ppe_live_checks_one_client_read_users_me_once(profile, lock, api, stub_api):
     # issue #3: the owner check reads the token's user once per client (per process), not once per run
     _wire(stub_api)

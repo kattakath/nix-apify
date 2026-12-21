@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from nix_apify.compute import check_size
-from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
+from nix_apify.errors import EXIT_FAILURE, EXIT_PRICING, EXIT_USAGE, HarnessError
 
 DEFAULT_BASE = "https://api.apify.com/v2"
 BASE_ENV = "NIX_APIFY_API_BASE"
@@ -158,9 +158,19 @@ class ApifyApi:
     def me(self) -> dict[str, Any]:
         """The token's user (`GET /users/me`): its `id` is matched against an Actor's `userId`. Read once per
         client, so once per process for the CLI (one client per command); kept in memory only, never on
-        disk. A failed read is not kept: the next call asks again. Callers get a copy."""
+        disk. A failed read is not kept: the next call asks again. Callers get a copy.
+
+        A 401/403 is a token whose scope cannot read the account: the owner check stays fail-closed (operator
+        ruling 2026-12-21, review I1) and exits 4 naming the scope (issue #4), not 1."""
         if self._me is None:
-            self._me = self._data("GET", "/users/me")
+            try:
+                self._me = self._data("GET", "/users/me")
+            except HarnessError as exc:
+                if exc.status in (401, 403):
+                    raise HarnessError(
+                        EXIT_PRICING, "token cannot read /users/me (scope); the owner check needs it"
+                    ) from None
+                raise
         return copy.deepcopy(self._me)
 
     def start_run(

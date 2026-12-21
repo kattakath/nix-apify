@@ -24,6 +24,9 @@ All notable changes to nix-apify are recorded here. The format follows
   in memory only (never on disk); a failed read is not kept. The CLI already made one call per command, so
   a single-run process is unchanged; a library caller that runs several times on one client now makes one
   call (#3).
+- A token whose scope cannot read `GET /users/me` (401/403) now exits 4 with
+  `token cannot read /users/me (scope); the owner check needs it`, instead of exit 1. The owner check
+  stays fail-closed: there is no fallback (operator ruling 2026-12-21) (#4).
 - **Money:** `run`, `fetch` and `ledger reconcile` declared a pay-per-event charge settled from one
   post-run re-read once it covered its own counts. A consumer recorded $0.011 (`unsettled: false`) for a
   run Apify settled at $0.014 seconds later. A charge now counts only once **confirmed**: two terminal
