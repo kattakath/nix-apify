@@ -21,6 +21,7 @@ from typing import Any
 
 from nix_apify.config import Harness, schema_path
 from nix_apify.errors import EXIT_USAGE, HarnessError
+from nix_apify.pipeline import exported, load_pipeline, pipeline_names
 from nix_apify.pricing import COMPUTE
 from nix_apify.profile import Lock, Profile, load_contract, load_lock, profile_slugs, validate_profile
 from nix_apify.schema_errors import violations
@@ -30,7 +31,7 @@ MAX_REPORTED = 50
 
 
 # What the export reads: the dirty check covers exactly these, relative to the consumer root.
-READS = ("actors", "records", "harness.toml")
+READS = ("actors", "records", "pipelines", "harness.toml")
 
 
 def _git(root: Path, *args: str) -> str:
@@ -45,13 +46,13 @@ def _git(root: Path, *args: str) -> str:
 
 def source_commit(root: Path, allow_dirty: bool) -> str:
     """The full HEAD sha of the consumer root's repository. Unless allow_dirty, a change (tracked or
-    untracked) under what the export reads (actors/, records/, harness.toml) exits 2; nothing else does."""
+    untracked) under what the export reads (actors/, records/, pipelines/, harness.toml) exits 2; nothing else does."""
     sha = _git(root, "rev-parse", "HEAD").strip()
     dirty = _git(root, "status", "--porcelain", "--untracked-files=normal", "--", *READS)
     if not allow_dirty and dirty.strip():
         raise HarnessError(
             EXIT_USAGE,
-            "actors/, records/ or harness.toml have uncommitted changes; commit or pass --allow-dirty",
+            "actors/, records/, pipelines/ or harness.toml have uncommitted changes; commit or pass --allow-dirty",
         )
     return sha
 
@@ -108,12 +109,25 @@ def build(root: Path, harness: Harness, commit: str) -> dict[str, Any]:
         groups = "; ".join(f"{rec} ({', '.join(s)})" for rec, s in sorted(by_record.items()))
         raise HarnessError(EXIT_USAGE, f"profiles use more than one record contract: {groups}")
     (record,) = by_record
-    return {
+    doc: dict[str, Any] = {
         "version": VERSION,
         "source_commit": commit,
         "record_schema": load_contract(root, record),
         "profiles": entries,
     }
+    names = pipeline_names(root)
+    if names:  # optional key: a consumer without pipelines/ exports exactly as before
+        doc["pipelines"] = {name: exported(load_pipeline(root, name, harness.knobs)) for name in names}
+        unbounded = sorted(
+            name for name, entry in doc["pipelines"].items() if entry["source_limit_default"] is None
+        )
+        if unbounded:
+            raise HarnessError(
+                EXIT_USAGE,
+                f"pipeline(s) {unbounded}: the source profile has no default limit (profile default or the "
+                "lock's schema default), so an interpreter cannot know N; set [input.defaults] for its limit",
+            )
+    return doc
 
 
 def check(doc: dict[str, Any]) -> None:

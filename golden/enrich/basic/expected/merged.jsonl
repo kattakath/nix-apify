@@ -1,0 +1,7 @@
+{"enrich":"merged","id":"a1","meta":{"weight":1.5e-7},"note":null,"price":5,"tags":["red"],"title":"Widget A (full)","url":"https://x.example/1"}
+{"enrich":"missing","id":"a2","price":0.00001,"title":"Ünïcode café","url":"https://x.example/2"}
+{"enrich":"merged","id":"a3","note":"from B","price":12.5,"tags":["blue","green"],"title":"Three from B","url":"https://x.example/1"}
+{"enrich":"missing","id":"a4","title":"Four","url":"https://x.example/4"}
+{"enrich":"missing","id":"a5","title":"Five","url":""}
+{"enrich":"missing","id":"a6","title":"Six","url":"https://x.example/6"}
+{"enrich":"extra","id":"b9","title":"Only in B","url":"https://x.example/9"}

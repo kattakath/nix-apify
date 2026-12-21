@@ -62,6 +62,7 @@
           ./schemas
           ./tests
           ./examples
+          ./golden # the [enrich] parity fixtures tests/test_enrich_core.py reads
         ];
       };
 

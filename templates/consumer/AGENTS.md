@@ -7,7 +7,8 @@ list: after editing either, run `my-actors claude-md` and commit both (`nix flak
 
 ## Rules
 
-- **Paid commands** (`my-actors run`, `my-actors refresh`, `nix run .#refresh`) spend money: ask the
+- **Paid commands** (`my-actors run`, `my-actors refresh`, `my-actors pipeline run`,
+  `my-actors pipeline refresh`, `nix run .#refresh`) spend money: ask the
   operator first. Each run is capped per run (`[cost] cap_usd_per_run`) and per month
   (`harness.toml [budget] monthly_usd`).
 - **Offline first:** `my-actors profile validate`, `my-actors plan <slug>` and

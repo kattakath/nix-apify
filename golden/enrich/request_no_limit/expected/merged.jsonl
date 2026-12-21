@@ -1,0 +1,3 @@
+{"enrich":"missing","id":"r1","title":"Tab\there\u0001 / slash \\ end","url":"https://z.example/a\"q"}
+{"enrich":"missing","id":"r2","url":"https://z.example/b"}
+{"enrich":"missing","id":"r3","url":"https://z.example/c"}

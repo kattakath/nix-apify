@@ -28,3 +28,5 @@ __pycache__/
 .superpowers/
 # synthetic widget fixtures are not data
 !/tests/fixtures/**/*.jsonl
+# synthetic [enrich] parity cases (golden/enrich/README.md) are not data
+!/golden/**/*.jsonl

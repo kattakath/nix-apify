@@ -1,0 +1,28 @@
+{
+  "description": "Request-object url items, an enrich profile with no limit alias, string escapes; the enrich run returned no records.",
+  "pipeline": {
+    "source": "alpha",
+    "source_limit_default": 2,
+    "enrich": "beta",
+    "url_field": "url",
+    "url_item": "request",
+    "join": "id",
+    "precedence": { "default": "source", "fields": {} },
+    "label_field": "enrich",
+    "label_values": { "merged": "merged", "missing": "missing", "extra": "extra" },
+    "encoding": "canonical-json-v1"
+  },
+  "enrich_input": {
+    "defaults": { "proxy": { "useApifyProxy": true } },
+    "aliases": { "urls": "startUrls" }
+  },
+  "contract": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string" },
+      "title": { "type": "string" },
+      "url": { "type": "string" },
+      "enrich": { "enum": ["merged", "missing", "extra"] }
+    }
+  }
+}

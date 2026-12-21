@@ -302,7 +302,11 @@ def run(
     deadline_s: float = DEFAULT_DEADLINE_S,
     settle_s: float | None = None,
     settle_polls: int = SETTLE_POLLS,
+    reserve_usd: float = 0.0,
+    pipeline_id: str | None = None,
 ) -> RunResult:
+    """`reserve_usd`: a pipeline's source run also holds room in the month for the enrich run's cap, so the
+    pair never starts when the second could not. `pipeline_id`: written on both ledger lines."""
     # library callers cannot skip it; refuses even a free reuse, since the reused rows are normalized next
     preflight(harness, profile)
 
@@ -329,11 +333,12 @@ def run(
         # R39: the month admits a run at its per-run cap, the bound the server enforces; the projection can
         # be exceeded by charges outside the profile (one-time or unlisted events) up to that cap
         mtd = ledger.month_to_date(now())
-        if mtd + plan.cap_usd > harness.monthly_usd:
+        if mtd + plan.cap_usd + reserve_usd > harness.monthly_usd:
+            reserved = f" + reserved ${reserve_usd:.5f}" if reserve_usd else ""
             raise HarnessError(
                 EXIT_COST,
                 f"monthly cap ${harness.monthly_usd:.2f} would be exceeded "
-                f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f})",
+                f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f}{reserved})",
             )
         if lock.pricing_model == COMPUTE:  # your own Actor: owner, pricing model and $/CU re-checked
             # the size sent is the only server bound: it must be bounded and fit the cap the month admitted
@@ -349,6 +354,7 @@ def run(
         # the settled rule's basis (ledger.charge_unsettled): PPE prices, or the compute mode and size
         projected = run_line_fields(lock, plan.memory_mbytes, plan.timeout_secs)
         intent_id = uuid.uuid4().hex
+        tag = {} if pipeline_id is None else {"pipeline_id": pipeline_id}
         ledger.append(  # write-ahead: a lost response or a crash still counts the run (R30)
             {
                 "event": "starting",
@@ -356,6 +362,7 @@ def run(
                 "intent_id": intent_id,
                 "slug": plan.slug,
                 "plan_hash": plan.plan_hash,
+                **tag,
                 "build": lock.build_number,
                 "projected_usd": plan.projected_usd,
                 "cap_usd": plan.cap_usd,
@@ -378,6 +385,7 @@ def run(
                     "intent_id": intent_id,
                     "slug": plan.slug,
                     "plan_hash": plan.plan_hash,
+                    **tag,
                     "run_id": run_id,
                     "build": lock.build_number,
                     "projected_usd": plan.projected_usd,
@@ -588,7 +596,7 @@ def resolve_intent(
                 "build": start["build"],
                 "projected_usd": start["projected_usd"],
                 "cap_usd": start["cap_usd"],
-                **{k: start[k] for k in (*PRICE_FIELDS, *COMPUTE_FIELDS) if k in start},
+                **{k: start[k] for k in (*PRICE_FIELDS, *COMPUTE_FIELDS, "pipeline_id") if k in start},
             }
         )
 

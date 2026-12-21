@@ -1,0 +1,28 @@
+{
+  "description": "No source record carries a usable url: no enrich run (input null, no enrich records); every source record is missing, and one fails the contract.",
+  "pipeline": {
+    "source": "alpha",
+    "source_limit_default": 5,
+    "enrich": "beta",
+    "url_field": "url",
+    "url_item": "string",
+    "join": "id",
+    "precedence": { "default": "source", "fields": {} },
+    "label_field": "enrich",
+    "label_values": { "merged": "merged", "missing": "missing", "extra": "extra" },
+    "encoding": "canonical-json-v1"
+  },
+  "enrich_input": {
+    "defaults": {},
+    "aliases": { "urls": "startUrls", "limit": "maxItems" }
+  },
+  "contract": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string" },
+      "title": { "type": "string" },
+      "url": { "type": "string" },
+      "enrich": { "enum": ["merged", "missing", "extra"] }
+    }
+  }
+}

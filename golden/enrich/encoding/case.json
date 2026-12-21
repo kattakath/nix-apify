@@ -1,0 +1,20 @@
+{
+  "description": "canonical-json-v1 layout: keys sorted by UTF-16 code units (U+1F600 sorts before U+FF5A), number layout (1e+21, -0.5), and an integer past 2**53-1 rejected as encode.",
+  "pipeline": {
+    "source": "alpha",
+    "source_limit_default": 1,
+    "enrich": "beta",
+    "url_field": "url",
+    "url_item": "string",
+    "join": "id",
+    "precedence": { "default": "source", "fields": {} },
+    "label_field": "enrich",
+    "label_values": { "merged": "merged", "missing": "missing", "extra": "extra" },
+    "encoding": "canonical-json-v1"
+  },
+  "enrich_input": {
+    "defaults": {},
+    "aliases": { "urls": "startUrls", "limit": "maxItems" }
+  },
+  "contract": {}
+}

@@ -129,13 +129,16 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify profile add <owner/name>` | read-only | write a draft profile and its lock from a live Actor |
 | `nix-apify profile check [slug…]` | read-only | compare locks with the live Actors (exit 5 on drift) |
 | `nix-apify profile validate [slug…]` | offline | profile + lock + record contract + map, every slug reported |
-| `nix-apify profiles export [--out PATH] [--allow-dirty]` | offline | every profile and lock as one `profiles.v1` JSON document for an external interpreter (exit 2 on uncommitted changes under `actors/`, `records/` or `harness.toml`, or mixed record contracts; an invalid profile exits 2, or 4/5 as `profile validate`) |
+| `nix-apify profiles export [--out PATH] [--allow-dirty]` | offline | every profile and lock as one `profiles.v1` JSON document for an external interpreter (exit 2 on uncommitted changes under `actors/`, `records/`, `pipelines/` or `harness.toml`, or mixed record contracts; an invalid profile exits 2, or 4/5 as `profile validate`) |
 | `nix-apify validate <contract> -` | offline | one JSON object on stdin against `schemas/<contract>.json` (exit 2 invalid, 1 unknown contract) |
 | `nix-apify plan <slug> --in k=v` | offline | resolve input, project the worst-case cost, write a plan |
 | `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run and monthly caps |
 | `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl`, its run context (finish time) to `<run-id>.run.json` |
 | `nix-apify normalize [--no-filter] <run-id>` | offline | map, filter and validate the raw rows into records + rejects (an optional `[filter] require_any` hold rejects a row with none of the listed fields before the filter sees it); same raw + run context → same bytes; `--no-filter` skips the filter and the hold and writes to `records-unfiltered/` and `rejects-unfiltered/` (first output line `UNFILTERED`), never to `records/` |
 | `nix-apify refresh <slug>` | **paid** | plan, run, fetch and normalize in one step |
+| `nix-apify pipeline plan <name> --in k=v` | offline | `pipelines/<name>.toml`: plan the source run (knobs apply to it) and the enrich run at its worst case (N urls, N = the source's limit); each must fit its own cap; writes `plans/<hash>.pipeline.json` |
+| `nix-apify pipeline refresh <name>` | **paid** | `pipeline plan`, then `pipeline run`, in one step |
+| `nix-apify pipeline run --plan-hash H` | **paid** | source run (its monthly check reserves the enrich run's cap) → its mapped `url_field` values feed the enrich run's `urls` → the two record sets merge on `join` into `$DATA/records/<record>/<name>/<runA>+<runB>.jsonl`, each record labelled `enrich: merged\|missing\|extra`; a rerun reuses a finished source run. Rules: `src/nix_apify/enrich.py`; parity fixtures for other interpreters: [`golden/enrich/`](golden/enrich/) |
 | `nix-apify ledger [reconcile\|resolve]` | offline / read-only | month totals, open runs; close or resolve them, and settle this month's charges |
 | `nix-apify spend [--month YYYY-MM]` | offline | dollars per profile for a month |
 | `nix-apify cli spec [--format md]` | offline | this command tree; `md` renders `docs/cli.md` |

@@ -1,0 +1,29 @@
+{
+  "description": "Join by canonical bytes (1 is not \"1\", true is not 1, 2.0 is 2), a merged record that fails the contract (side merged), an input record already carrying the label, absent and null join values, repeated join values on both sides, an extra that fails the contract; precedence default enrich.",
+  "pipeline": {
+    "source": "alpha",
+    "source_limit_default": 10,
+    "enrich": "beta",
+    "url_field": "url",
+    "url_item": "string",
+    "join": "id",
+    "precedence": { "default": "enrich", "fields": {} },
+    "label_field": "enrich",
+    "label_values": { "merged": "merged", "missing": "missing", "extra": "extra" },
+    "encoding": "canonical-json-v1"
+  },
+  "enrich_input": {
+    "defaults": {},
+    "aliases": { "urls": "startUrls", "limit": "maxItems" }
+  },
+  "contract": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": { "type": ["string", "integer"] },
+      "title": { "type": "string" },
+      "url": { "type": "string" },
+      "enrich": { "enum": ["merged", "missing", "extra"] }
+    }
+  }
+}

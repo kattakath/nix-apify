@@ -70,6 +70,44 @@
           "drop": {"type": "array", "items": {"type": "string", "minLength": 1}}
         }
       }
+    },
+    "pipelines": {
+      "description": "Optional; absent when the consumer has no pipelines/. Each entry is self-contained for an external interpreter beside the two profiles' own entries: the enrich run's input is profiles[enrich].input.defaults, then aliases.urls := the derived urls (strings, or {\"url\": u} objects when url_item is request), then aliases.limit := their count when aliased. The rules (url derivation, join, precedence, labels, rejects, encoding) are stated in nix-apify's src/nix_apify/enrich.py and canonical.py; golden/enrich/ holds parity fixtures.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "source_limit_default", "enrich", "url_field", "url_item", "join", "precedence", "label_field", "label_values", "encoding"],
+        "properties": {
+          "source": {"description": "The source profile's slug (a key of profiles).", "type": "string", "minLength": 1},
+          "source_limit_default": {"description": "N, the most urls the enrich run gets, when the run passes no `limit` knob: the source plan's limit as `plan` resolves it (the source profile's input default for its limit alias, else the locked input schema's default). With a `limit` knob, N is that knob.", "type": "integer", "minimum": 1},
+          "enrich": {"description": "The enrich profile's slug (a key of profiles); it aliases urls.", "type": "string", "minLength": 1},
+          "url_field": {"description": "The source's mapped field whose values become the enrich run's urls: non-empty strings, file order, deduplicated, at most the source plan's limit.", "type": "string", "minLength": 1},
+          "url_item": {"description": "How each url is sent: string, or request ({\"url\": u}).", "enum": ["string", "request"]},
+          "join": {"description": "The mapped field records merge on, equal by type and value.", "type": "string", "minLength": 1},
+          "precedence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["default", "fields"],
+            "properties": {
+              "default": {"enum": ["source", "enrich"]},
+              "fields": {"type": "object", "additionalProperties": {"enum": ["source", "enrich"]}}
+            }
+          },
+          "label_field": {"description": "The output field that records which side(s) a merged record came from.", "type": "string", "minLength": 1},
+          "label_values": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["merged", "missing", "extra"],
+            "properties": {
+              "merged": {"type": "string", "minLength": 1},
+              "missing": {"type": "string", "minLength": 1},
+              "extra": {"type": "string", "minLength": 1}
+            }
+          },
+          "encoding": {"description": "The byte encoding of each output line.", "const": "canonical-json-v1"}
+        }
+      }
     }
   }
 }

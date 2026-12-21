@@ -1,0 +1,13 @@
+# Synthetic pipeline: beta finds widgets, gamma reads each widget's page for its details.
+# beta's mapped `url` values (at most beta's limit) become gamma's `urls`; the records merge on `id`.
+source    = "beta"
+enrich    = "gamma"
+url_field = "url"
+join      = "id"
+
+[precedence]
+default = "source"  # beta's value wins, unless it is absent or null
+
+[precedence.fields]
+duration_s = "enrich"  # gamma reads the exact runtime from the widget's page
+tags       = "enrich"

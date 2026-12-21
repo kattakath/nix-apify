@@ -1,0 +1,9 @@
+{"id": 1, "title": "int one", "url": "https://y.example/1"}
+{"id": "1", "title": "string one", "url": "https://y.example/1"}
+{"title": "no id", "url": "https://y.example/2"}
+{"id": "d", "title": "first d", "url": "https://y.example/3"}
+{"id": "d", "title": "second d", "url": "https://y.example/4"}
+{"id": null, "title": "null id"}
+{"id": 2.0, "title": "float two"}
+{"id": "m", "title": 5}
+{"id": "L", "title": "already labelled", "enrich": "extra"}

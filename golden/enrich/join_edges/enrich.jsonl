@@ -1,0 +1,6 @@
+{"id": "1", "title": "B string one", "url": "https://y.example/1"}
+{"id": "d", "title": "B d"}
+{"id": "d", "title": "B d again"}
+{"id": true, "title": "bool id"}
+{"id": 2, "title": "B int two"}
+{"id": "m"}

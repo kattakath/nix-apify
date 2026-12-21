@@ -1,0 +1,34 @@
+{
+  "description": "Precedence default source with a per-field override, null fallback, url dedupe and first N, one extra, non-ASCII and float layout.",
+  "pipeline": {
+    "source": "alpha",
+    "source_limit_default": 3,
+    "enrich": "beta",
+    "url_field": "url",
+    "url_item": "string",
+    "join": "id",
+    "precedence": { "default": "source", "fields": { "title": "enrich" } },
+    "label_field": "enrich",
+    "label_values": { "merged": "merged", "missing": "missing", "extra": "extra" },
+    "encoding": "canonical-json-v1"
+  },
+  "enrich_input": {
+    "defaults": { "withDetails": true },
+    "aliases": { "urls": "startUrls", "limit": "maxItems" }
+  },
+  "contract": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id"],
+    "properties": {
+      "id": { "type": ["string", "integer"] },
+      "title": { "type": ["string", "null"] },
+      "url": { "type": "string" },
+      "price": { "type": "number" },
+      "tags": { "type": "array", "items": { "type": "string" } },
+      "meta": { "type": "object" },
+      "note": { "type": ["string", "null"] },
+      "enrich": { "enum": ["merged", "missing", "extra"] }
+    }
+  }
+}

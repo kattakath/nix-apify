@@ -1,0 +1,6 @@
+{"index":2,"reason":"enrich:no_join","side":"source"}
+{"id":"d","index":4,"reason":"enrich:duplicate_id","side":"source"}
+{"index":5,"reason":"enrich:no_join","side":"source"}
+{"id":"d","index":2,"reason":"enrich:duplicate_id","side":"enrich"}
+{"id":"m","index":7,"reason":"schema","side":"merged"}
+{"index":3,"reason":"schema","side":"enrich"}

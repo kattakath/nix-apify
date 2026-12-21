@@ -94,6 +94,12 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
         limit = _resolve_limit(profile, lock, limit_field, parsed)
         inp[limit_field] = limit
 
+    return plan_from_input(profile, lock, inp, limit)
+
+
+def plan_from_input(profile: Profile, lock: Lock, inp: dict[str, Any], limit: int) -> Plan:
+    """The resolved input to a plan: validate against the locked schema, project, cap, hash. make_plan
+    and a pipeline's enrich run (its input derived from the source run) share it."""
     errors = sorted(
         jsonschema.Draft202012Validator(lock.input_schema).iter_errors(inp),
         key=lambda e: list(e.absolute_path),

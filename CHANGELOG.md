@@ -7,6 +7,30 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Added
 
+- **Compatibility event — `profiles.v1` gains an optional `pipelines` key** (`schemas/profiles.v1.json`).
+  A consumer without `pipelines/` exports byte-identical documents; an interpreter that validates
+  `profiles.v1` strictly against an older copy of the schema refuses a document that carries the key.
+  Each `pipelines.<name>` entry is self-contained beside the two profiles' own entries: `source`,
+  `source_limit_default` (N without a `limit` knob: the source profile's resolved default limit; export
+  exits 2 when there is none),
+  `enrich`, `url_field`, `url_item` (`string` | `request`), `join`, `precedence` (`default` + per-field),
+  `label_field`, `label_values` and `encoding` (`canonical-json-v1`). `profiles export` also refuses
+  uncommitted changes under `pipelines/`.
+- `[enrich]` pipelines: `pipelines/<name>.toml` (`schemas/pipeline.v1.json`) and
+  `pipeline {plan,run,refresh}`. A source profile runs; its mapped `url_field` values (non-empty strings,
+  file order, deduplicated, at most the source plan's limit) become the enrich profile's `urls`, with its
+  `limit` set to their count; the two record sets merge on `join` (equal by type and value) with
+  per-field precedence, each output record labelled in the contract's optional `enrich` field
+  (`merged`/`missing`/`extra`), written to `$DATA/records/<record>/<name>/<runA>+<runB>.jsonl` (`+none`
+  when no url was derived) with its rejects (`enrich:no_join`, `enrich:duplicate_id`, `schema`, `encode`).
+  Each run keeps its own per-run cap; the source run's monthly check also reserves the enrich cap; both
+  ledger lines carry `pipeline_id` (`schemas/ledger-entry.v1.json`; rollback is one-way once a pipeline
+  has run: an older core validates every ledger line and refuses one that carries it). A source failure never starts the
+  enrich run (exit 6); an enrich failure writes no merged file, and a rerun reuses the source run.
+  Output bytes are canonical-json-v1 (`src/nix_apify/canonical.py`: UTF-16 key order, ECMAScript number
+  layout, integers past 2^53−1 rejected), so another interpreter can reproduce them; `golden/enrich/`
+  holds language-neutral parity cases that nix-apify's own tests read.
+
 - `templates.actor` (`nix flake init -t github:kattakath/nix-apify#actor`): Apify's `python-start` at a
   pinned commit (`templates/actor/UPSTREAM`, held byte-equal by `checks.actor-template-upstream-drift`) plus
   the nix-apify overlay (manifest, record contract, generated dataset schema, offline tests, pay-per-event

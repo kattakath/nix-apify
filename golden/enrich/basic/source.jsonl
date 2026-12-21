@@ -1,0 +1,6 @@
+{"id": "a1", "title": "Widget A", "url": "https://x.example/1", "price": 5.0, "tags": ["red"], "note": null}
+{"id": "a2", "title": "Ünïcode café", "url": "https://x.example/2", "price": 0.00001}
+{"id": "a3", "title": null, "url": "https://x.example/1", "price": 12.5, "note": null}
+{"id": "a4", "title": "Four", "url": "https://x.example/4"}
+{"id": "a5", "title": "Five", "url": ""}
+{"id": "a6", "title": "Six", "url": "https://x.example/6"}

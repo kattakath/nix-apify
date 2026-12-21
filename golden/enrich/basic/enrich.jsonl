@@ -1,0 +1,3 @@
+{"id": "a1", "title": "Widget A (full)", "price": 6, "meta": {"weight": 1.5e-07}}
+{"id": "a3", "title": "Three from B", "tags": ["blue", "green"], "note": "from B"}
+{"id": "b9", "title": "Only in B", "url": "https://x.example/9"}

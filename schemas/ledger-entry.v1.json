@@ -9,6 +9,11 @@
     "intent_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "slug": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "plan_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "pipeline_id": {
+      "description": "Set when the run is one of a pipeline's two runs: the pipeline plan's hash (plans/<hash>.pipeline.json). Absent on a plain run.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
     "start_fee_usd": {
       "description": "The start fee the run was projected with (from the lock). Absent on lines written before it was recorded.",
       "type": "number",
@@ -58,6 +63,7 @@
         "intent_id": { "$ref": "#/$defs/intent_id" },
         "slug": { "$ref": "#/$defs/slug" },
         "plan_hash": { "$ref": "#/$defs/plan_hash" },
+        "pipeline_id": { "$ref": "#/$defs/pipeline_id" },
         "build": { "type": "string", "minLength": 1 },
         "projected_usd": { "type": "number", "minimum": 0 },
         "cap_usd": { "type": "number", "minimum": 0 },
@@ -93,6 +99,7 @@
         "intent_id": { "$ref": "#/$defs/intent_id" },
         "slug": { "$ref": "#/$defs/slug" },
         "plan_hash": { "$ref": "#/$defs/plan_hash" },
+        "pipeline_id": { "$ref": "#/$defs/pipeline_id" },
         "run_id": { "$ref": "#/$defs/run_id" },
         "build": { "type": "string", "minLength": 1 },
         "projected_usd": { "type": "number", "minimum": 0 },

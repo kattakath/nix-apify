@@ -1,0 +1,40 @@
+# golden/enrich: parity fixtures for the `[enrich]` merge
+
+Language-neutral cases for an external interpreter (a port in another language) of nix-apify's
+`[enrich]` stage. The ONE statement of the rules is the docstring of `src/nix_apify/enrich.py` (merge)
+and `src/nix_apify/canonical.py` (byte encoding); `profiles export` carries each pipeline's
+parameters under `pipelines.<name>` (`schemas/profiles.v1.json`). nix-apify's own tests read these
+files (`tests/test_enrich_core.py`), so they cannot drift from the code.
+
+## Layout (one directory per case)
+
+| File | What |
+|---|---|
+| `case.json` | `pipeline`: the exported pipeline, as `profiles export` writes it under `pipelines.<name>`; `enrich_input`: the enrich profile's exported `input` (`defaults`, `aliases`) (its `source_limit_default` is N: no case passes a `limit` knob); `contract`: the record contract |
+| `source.jsonl` | the source run's normalized records, in file order |
+| `enrich.jsonl` | the enrich run's normalized records (empty when there was no enrich run) |
+| `expected/enrich_run_input.json` | the derived enrich run input, canonical-json-v1, or `null` when no url was derived |
+| `expected/merged.jsonl` | the merged records, one canonical-json-v1 object per line |
+| `expected/rejects.jsonl` | the rejected records, one canonical-json-v1 object per line |
+
+A port passes when, for every case, its three outputs equal the expected files byte for byte.
+
+## Traps a port must handle (each has a case)
+
+- **Key order** is by UTF-16 code units (`"10"` before `"2"`; U+1F600 before U+FF5A). A JavaScript object
+  puts integer-like keys first in numeric order, so `JSON.stringify` on a sorted object is NOT enough:
+  serialise objects yourself with sorted keys (`encoding`).
+- **Numbers** are written as ECMAScript `Number::toString` does (`5.0` is `5`, `1e21` is `1e+21`), which is
+  what `JSON.stringify` writes for a number (`basic`, `encoding`).
+- **An integer past 2**53 - 1** is rejected as `encode`. A JavaScript `JSON.parse` silently rounds it, so
+  a port needs a lossless parser to see it (`encoding`).
+- **Join values** compare by their canonical-json-v1 bytes: `1` and `"1"` do not join, `true` and `1` do
+  not join, `2.0` and `2` DO join (both are written `2`); a boolean joins but `id` is only written to a
+  reject when it is a string or a number (`join_edges`).
+- **A merged record that fails the contract** is rejected with `side: "merged"` and the SOURCE record's
+  index (`join_edges`).
+- **An input record that already carries the label field** has it replaced by the computed label
+  (`join_edges`).
+- **Rejects order**: source join rejects, then enrich join rejects (each in file order), then the
+  records rejected at output, in output order (`join_edges`).
+- **A `schema` reject carries no pointer**: validators differ on which error they report first.

@@ -18,13 +18,17 @@ Do not edit. `my-actor cli spec --format md --check <this file>` fails on drift.
 | `fetch` | download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl, and its run context (finishedAt, read by normalize) to <run-id>.run.json |
 | `ledger` | per-month totals and open runs; `reconcile` closes finished open runs and re-reads this month's closed runs, recording a changed or newly confirmed charge (an unsettled one counts at its cap) |
 | `normalize` | map, filter and validate a run's raw rows (offline; the run's fetched context, never the clock) |
+| `pipeline` | pipelines/<name>.toml: a source profile's urls feed an enrich profile; the two record sets merge on a shared field into $DATA/records/<record>/<name>/ |
+| `pipeline plan` | plan both runs (offline): the source plan, and the enrich run at its worst case (N urls, N = the source's limit); each must fit its own cap (exit 3) |
+| `pipeline refresh` | pipeline plan, then run, in one step |
+| `pipeline run` | run a stored pipeline plan: source run (its monthly check reserves the enrich cap), fetch, normalize, derive urls, enrich run, merge (exit 5 when the pipeline changed since its plan) |
 | `plan` | resolve input, project worst-case cost, write a plan file (offline) |
 | `profile` | add a profile from a live Actor, check it for drift, or validate it offline |
 | `profile add` | write a draft profile and its lock from <owner/name> |
 | `profile check` | compare locks with the live Actors (exit 5 on drift) |
 | `profile validate` | offline: profile + lock load and agree, aliases are declared knobs, the record contract exists and covers the map, [filter] require_any names mapped fields (exit 2, or 4/5, on the first invalid; every slug is reported) |
 | `profiles` | every profile and lock together: export them as one document |
-| `profiles export` | offline: write every profile and its lock as one profiles.v1 JSON document, validated against schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on a uncommitted changes under actors/, records/ or harness.toml unless --allow-dirty, mixed record contracts, an invalid profile or map line; or 4/5 as profile validate) |
+| `profiles export` | offline: write every profile and its lock as one profiles.v1 JSON document, validated against schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on a uncommitted changes under actors/, records/, pipelines/ or harness.toml unless --allow-dirty, mixed record contracts, an invalid profile or map line; or 4/5 as profile validate) |
 | `refresh` | plan, run, fetch and normalize in one step |
 | `run` | run a stored plan under the per-run and monthly caps (a filter that cannot load refuses even a free reuse, exit 7) |
 | `spend` | $ per profile for a month |
@@ -115,6 +119,31 @@ Do not edit. `my-actor cli spec --format md --check <this file>` fails on drift.
 | `--json` | flag |  |  |
 | `--no-filter` | flag |  | skip the [filter] hook and the require_any hold; write ungated records to $DATA/records-unfiltered/ (rejects-unfiltered/), never to records/. Map, drop, transforms and the contract still apply. Bypasses the consumer's safety hook by design |
 
+### `pipeline plan`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `name` | value |  |  |
+| `--in` | value | `[]` | source knobs only |
+| `--json` | flag |  |  |
+
+### `pipeline refresh`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `name` | value |  |  |
+| `--fresh` | flag |  | ignore prior successful runs of these plans |
+| `--in` | value | `[]` | source knobs only |
+| `--json` | flag |  |  |
+
+### `pipeline run`
+
+| Argument | Value | Default | Help |
+|---|---|---|---|
+| `--fresh` | flag |  | ignore prior successful runs of these plans |
+| `--json` | flag |  |  |
+| `--plan-hash` (required) | value |  |  |
+
 ### `plan`
 
 | Argument | Value | Default | Help |
@@ -150,7 +179,7 @@ Do not edit. `my-actor cli spec --format md --check <this file>` fails on drift.
 
 | Argument | Value | Default | Help |
 |---|---|---|---|
-| `--allow-dirty` | flag |  | export although actors/, records/ or harness.toml have uncommitted changes |
+| `--allow-dirty` | flag |  | export although actors/, records/, pipelines/ or harness.toml have uncommitted changes |
 | `--out` | value |  | write the document here, atomically (default stdout) |
 
 ### `refresh`

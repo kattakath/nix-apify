@@ -299,3 +299,51 @@ def test_schema_memory_enum_is_the_compute_constant():
 
     enum = _cost_schema()["properties"]["memory_mbytes"]["enum"]
     assert tuple(enum) == compute.MEMORY_MBYTES
+
+
+def test_export_carries_each_pipeline_self_contained(consumer, capsys):
+    doc = exported(consumer, capsys)
+    assert doc["pipelines"] == {
+        "beta-details": {
+            "source": "beta",
+            "source_limit_default": 10,  # beta's lock schema default: profiles.v1 carries no input_schema
+            "enrich": "gamma",
+            "url_field": "url",
+            "url_item": "string",
+            "join": "id",
+            "precedence": {"default": "source", "fields": {"duration_s": "enrich", "tags": "enrich"}},
+            "label_field": "enrich",
+            "label_values": {"merged": "merged", "missing": "missing", "extra": "extra"},
+            "encoding": "canonical-json-v1",
+        }
+    }
+    # the enrich input rules an interpreter needs live in the enrich profile's own entry
+    assert doc["profiles"]["gamma"]["input"]["aliases"]["urls"] == "startUrls"
+
+
+def test_export_without_pipelines_has_no_pipelines_key(consumer, capsys):
+    git(consumer, "rm", "-rq", "pipelines")
+    git(consumer, "commit", "-qm", "no pipelines")
+    doc = exported(consumer, capsys)
+    assert "pipelines" not in doc
+    jsonschema.Draft202012Validator(SCHEMA).validate(doc)
+
+
+def test_dirty_pipelines_refused_unless_allowed(consumer, capsys):
+    path = consumer / "pipelines" / "beta-details.toml"
+    path.write_text(path.read_text().replace('default = "source"', 'default = "enrich"'))
+    assert export(consumer) == EXIT_USAGE
+    assert "pipelines/" in capsys.readouterr().err
+    doc = exported(consumer, capsys, "--allow-dirty")
+    assert doc["pipelines"]["beta-details"]["precedence"]["default"] == "enrich"
+
+
+def test_export_refuses_a_pipeline_whose_source_has_no_default_limit(consumer, capsys):
+    lock = consumer / "actors" / "beta.lock.json"
+    raw = json.loads(lock.read_text())
+    del raw["input_schema"]["properties"]["maxResults"]["default"]
+    lock.write_text(json.dumps(raw, sort_keys=True, indent=2) + "\n")
+    git(consumer, "commit", "-qam", "no default limit")
+    assert export(consumer) == EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "beta-details" in err and "default limit" in err

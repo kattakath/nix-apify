@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kattakath/nix-apify/schemas/pipeline.v1.json",
+  "title": "pipeline.v1",
+  "description": "pipelines/<name>.toml: a source profile whose mapped urls feed an enrich profile; the two record sets merge on a shared mapped field (src/nix_apify/enrich.py states the rules).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source", "enrich", "url_field", "join", "precedence"],
+  "properties": {
+    "source": { "description": "The source profile's slug: it runs first.", "type": "string", "minLength": 1 },
+    "enrich": { "description": "The enrich profile's slug: it must alias `urls`.", "type": "string", "minLength": 1 },
+    "url_field": { "description": "A field of the source's MAPPED record whose values feed the enrich run's `urls`.", "type": "string", "minLength": 1 },
+    "join": { "description": "A mapped field both profiles map: records with equal values (by type and value) merge.", "type": "string", "minLength": 1 },
+    "precedence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default"],
+      "properties": {
+        "default": { "description": "The side whose value wins when it is present and not null.", "enum": ["source", "enrich"] },
+        "fields": {
+          "description": "Per mapped field, the side that wins instead of the default.",
+          "type": "object",
+          "additionalProperties": { "enum": ["source", "enrich"] }
+        }
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ way (id field, duration unit, date style, HD flag), all normalized to one record
 
 ## Rules
 
-- **Paid commands** (`widgets run`, `widgets refresh`) spend money: ask the operator first. Every
+- **Paid commands** (`widgets run`, `widgets refresh`, `widgets pipeline run`, `widgets pipeline refresh`) spend money: ask the operator first. Every
   paid run is capped per run (`[cost] cap_usd_per_run`) and per month (`harness.toml [budget]`).
 - **Offline first:** `widgets profile validate`, `widgets plan <slug>`, `widgets normalize <run-id>`
   need no token and spend nothing.

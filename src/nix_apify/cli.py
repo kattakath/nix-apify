@@ -18,6 +18,14 @@ from nix_apify.errors import EXIT_DRIFT, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, Harn
 from nix_apify.filter import check_hold, preflight, preflight_filter
 from nix_apify.ledger import Ledger, Prices, prices_of_lock
 from nix_apify.normalize import normalize_run
+from nix_apify.pipeline import (
+    PipelinePlan,
+    load_pipeline,
+    load_pipeline_plan,
+    make_pipeline_plan,
+    write_pipeline_plan,
+)
+from nix_apify.pipeline_run import PipelineResult, refresh_pipeline, run_pipeline
 from nix_apify.plan import load_plan, make_plan, write_plan
 from nix_apify.profile import load_lock, load_profile, profile_slugs, rewrite_lock, validate_profile
 from nix_apify.profile_add import add as profile_add
@@ -87,6 +95,33 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     rf.add_argument("--in", dest="knobs", action="append", default=[], metavar="K=V")
     rf.add_argument("--fresh", action="store_true")
     rf.add_argument("--json", action="store_true")
+    pi = sub.add_parser(
+        "pipeline",
+        help="pipelines/<name>.toml: a source profile's urls feed an enrich profile; the two record sets "
+        "merge on a shared field into $DATA/records/<record>/<name>/",
+    )
+    pis = pi.add_subparsers(dest="pipeline_command", required=True)
+    pip = pis.add_parser(
+        "plan",
+        help="plan both runs (offline): the source plan, and the enrich run at its worst case (N urls, N = "
+        "the source's limit); each must fit its own cap (exit 3)",
+    )
+    pir = pis.add_parser(
+        "run",
+        help="run a stored pipeline plan: source run (its monthly check reserves the enrich cap), fetch, "
+        "normalize, derive urls, enrich run, merge (exit 5 when the pipeline changed since its plan)",
+    )
+    pif = pis.add_parser("refresh", help="pipeline plan, then run, in one step")
+    for cmd in (pip, pif):
+        cmd.add_argument("name")
+        cmd.add_argument(
+            "--in", dest="knobs", action="append", default=[], metavar="K=V", help="source knobs only"
+        )
+    pir.add_argument("--plan-hash", required=True)
+    for cmd in (pir, pif):
+        cmd.add_argument("--fresh", action="store_true", help="ignore prior successful runs of these plans")
+    for cmd in (pip, pir, pif):
+        cmd.add_argument("--json", action="store_true")
     lg = sub.add_parser(
         "ledger",
         help="per-month totals and open runs; `reconcile` closes finished open runs and re-reads this "
@@ -141,7 +176,7 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         "export",
         help="offline: write every profile and its lock as one profiles.v1 JSON document, validated against "
         "schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on a "
-        "uncommitted changes under actors/, records/ or harness.toml unless --allow-dirty, mixed record "
+        "uncommitted changes under actors/, records/, pipelines/ or harness.toml unless --allow-dirty, mixed record "
         "contracts, an invalid profile or map line; or 4/5 as profile validate)",
     )
     pe.add_argument(
@@ -150,7 +185,7 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     pe.add_argument(
         "--allow-dirty",
         action="store_true",
-        help="export although actors/, records/ or harness.toml have uncommitted changes",
+        help="export although actors/, records/, pipelines/ or harness.toml have uncommitted changes",
     )
     va = sub.add_parser(
         "validate",
@@ -633,6 +668,91 @@ def cmd_actor(args: argparse.Namespace) -> int:
     return EXIT_FAILURE if args.check and drifted else EXIT_OK
 
 
+def _pipeline_plan_summary(pp: PipelinePlan, path: Path) -> tuple[dict[str, Any], list[str]]:
+    summary = {
+        "pipeline": pp.name,
+        "pipeline_hash": pp.pipeline_hash,
+        "source": pp.source.slug,
+        "source_plan_hash": pp.source.plan_hash,
+        "enrich": pp.enrich_slug,
+        "n": pp.n,
+        "source_projected_usd": pp.source.projected_usd,
+        "enrich_projected_usd": pp.enrich_projected_usd,
+        "total_projected_usd": pp.total_projected_usd,
+        "plan_file": str(path),
+    }
+    lines = [
+        f"pipeline: {pp.name}",
+        f"pipeline_hash: {pp.pipeline_hash}",
+        f"source: {pp.source.slug} (plan {pp.source.plan_hash}, limit {pp.n}) "
+        f"projected ${pp.source.projected_usd:.5f}, cap ${pp.source.cap_usd:.5f}",
+        f"enrich: {pp.enrich_slug} (at most {pp.n} urls) projected ${pp.enrich_projected_usd:.5f}, "
+        f"cap ${pp.enrich_cap_usd:.5f}",
+        f"total projected: ${pp.total_projected_usd:.5f}",
+        f"plan file: {path}",
+    ]
+    return summary, lines
+
+
+def _pipeline_run_summary(out: PipelineResult) -> tuple[dict[str, Any], list[str]]:
+    rejected: dict[str, int] = {}
+    for line in out.merged.rejects:
+        reason = json.loads(line)["reason"]
+        rejected[reason] = rejected.get(reason, 0) + 1
+    summary = {
+        "pipeline": out.plan.name,
+        "pipeline_hash": out.plan.pipeline_hash,
+        "source_run_id": out.source.run_id,
+        "source_reused": out.source.reused,
+        "enrich_run_id": out.enrich.run_id if out.enrich else None,
+        "enrich_reused": out.enrich.reused if out.enrich else None,
+        "urls": out.urls,
+        "counts": out.merged.counts,
+        "rejected": rejected,
+        "records": str(out.records_path),
+        "rejects": str(out.rejects_path),
+    }
+    enrich = (
+        f"{out.enrich.run_id}" + (" (reused, no charge)" if out.enrich.reused else "")
+        if out.enrich
+        else "none (no url)"
+    )
+    lines = [
+        f"source run: {out.source.run_id}" + (" (reused, no charge)" if out.source.reused else ""),
+        f"urls: {out.urls}",
+        f"enrich run: {enrich}",
+        *[f"{label}: {n}" for label, n in sorted(out.merged.counts.items())],
+        *[f"rejected {reason}: {n}" for reason, n in sorted(rejected.items())],
+        f"records: {out.records_path}",
+        "charges: `spend` or `ledger` (each run is ledgered under its own slug)",
+    ]
+    return summary, lines
+
+
+def cmd_pipeline(args: argparse.Namespace) -> int:
+    harness = load_harness(args.harness)
+    root = args.harness.parent
+    state = harness.state_root()
+    if args.pipeline_command == "run":
+        stored = load_pipeline_plan(state, args.plan_hash)
+        name = stored.name
+    else:
+        name = args.name
+    p = load_pipeline(root, name, harness.knobs)
+    for profile in (p.source, p.enrich):
+        preflight(harness, profile)  # before the plan file, the ledger lock and every request
+    if args.pipeline_command == "plan":
+        pp = make_pipeline_plan(p, _knobs(args.knobs), harness.knobs)
+        return _emit(args, *_pipeline_plan_summary(pp, write_pipeline_plan(state, pp)))
+    api = _api(harness)
+    ledger = _ledger(args, harness)
+    if args.pipeline_command == "run":
+        out = run_pipeline(p, stored, harness, root, api, ledger, fresh=args.fresh)
+    else:
+        out = refresh_pipeline(p, _knobs(args.knobs), harness, root, api, ledger, fresh=args.fresh)
+    return _emit(args, *_pipeline_run_summary(out))
+
+
 def cmd_claude_md(args: argparse.Namespace) -> int:
     harness = load_harness(args.harness)
     code, path, written = agents_md.write_or_check(args.harness.parent, harness.cli, args.check)
@@ -654,6 +774,7 @@ def main(argv: list[str] | None = None) -> int:
             "run": cmd_run,
             "fetch": cmd_fetch,
             "refresh": cmd_refresh,
+            "pipeline": cmd_pipeline,
             "ledger": cmd_ledger,
             "spend": cmd_spend,
             "profile": cmd_profile,
