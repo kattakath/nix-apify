@@ -1,0 +1,63 @@
+{
+  "description": "Two orderings that differ only for keys outside the BMP vs keys in U+E000-U+FFFF: an output record's keys sort by UTF-16 code unit (U+1F600 first), a schema:<ptr> picks the smallest location by code point (U+FF5A first).",
+  "filter_stub": null,
+  "pipeline": {
+    "source": "alpha",
+    "source_limit_default": 5,
+    "enrich": "beta",
+    "url_field": "url",
+    "url_item": "string",
+    "join": "id",
+    "precedence": {
+      "default": "source",
+      "fields": {}
+    },
+    "label_field": "enrich",
+    "label_values": {
+      "merged": "merged",
+      "missing": "missing",
+      "extra": "extra"
+    },
+    "encoding": "canonical-json-v1",
+    "gate": {
+      "stage": "merged",
+      "order": [
+        "filter",
+        "require_any",
+        "contract"
+      ],
+      "require_any": [],
+      "require_rule": null
+    }
+  },
+  "enrich_input": {
+    "defaults": {},
+    "aliases": {
+      "urls": "startUrls"
+    }
+  },
+  "contract": {
+    "type": "object",
+    "required": [
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "😀": {
+        "type": "integer"
+      },
+      "ｚ": {
+        "type": "integer"
+      },
+      "enrich": {
+        "enum": [
+          "merged",
+          "missing",
+          "extra"
+        ]
+      }
+    }
+  }
+}

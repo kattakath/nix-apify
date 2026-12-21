@@ -39,7 +39,8 @@ All notable changes to nix-apify are recorded here. The format follows
 - **Plain `normalize` now runs the filter hook before the `require_any` hold.** The reject reasons for a
   row that is both thin and hard-blocked change: it is now recorded under the hook's rule ids, not
   `[require_rule]`. The hook is now also called for thin rows.
-- **Golden set:** three new cases (`gate_thin_source`, `gate_enrich_term`, `gate_order`). Every
+- **Golden set:** a `key_order` case pins the two key orderings (UTF-16 code unit for output lines,
+  code point for `schema:<ptr>`); three new cases (`gate_thin_source`, `gate_enrich_term`, `gate_order`). Every
   `case.json` gains `pipeline.gate` and `filter_stub`. The `join_edges` expected rejects now carry
   `schema:<ptr>`.
 - **Lock format `actor-lock.v2` (migration required):** a lock no longer stores the upstream input

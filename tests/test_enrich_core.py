@@ -24,6 +24,7 @@ def test_the_golden_set_has_its_cases():
         "gate_order",
         "gate_thin_source",
         "join_edges",
+        "key_order",
         "request_no_limit",
         "zero_urls",
     ]

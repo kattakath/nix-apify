@@ -49,3 +49,9 @@ it, at any depth, contains a deny term. A port wires its own hook in the same pl
 - **`schema:<ptr>`** is the JSON Pointer of the smallest instance location among ALL the contract's
   errors: segment by segment, a prefix first, an array index before a key, indices by number, keys by
   Unicode code point (`gate_order`, `join_edges`). Collect every error, not only the first.
+- **Two key orderings, on purpose.** An output line's object keys sort by **UTF-16 code unit**
+  (canonical-json-v1); the `schema:<ptr>` location compares keys by **Unicode code point**. They differ only
+  between a key outside the BMP and one in U+E000-U+FFFF: U+1F600 (UTF-16 `D83D DE00`) sorts BEFORE U+FF5A
+  in an output line and AFTER it in a pointer comparison (`key_order`). A JavaScript `.sort()` on strings is
+  code-unit order, so the pointer comparison needs `codePointAt`; Python `str` comparison is code-point
+  order, so the encoder needs UTF-16 keys.
