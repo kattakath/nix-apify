@@ -132,9 +132,17 @@ def _started(run_id="oldRun1", plan_hash="0" * 16, projected=0.17, ts="2026-12-0
 
 
 def _finished(
-    run_id="oldRun1", status="SUCCEEDED", charged=0.1, ds="oldDs1", ts="2026-12-02T00:01:00Z", counts=()
+    run_id="oldRun1",
+    status="SUCCEEDED",
+    charged=0.1,
+    ds="oldDs1",
+    ts="2026-12-02T00:01:00Z",
+    counts=(),
+    confirmed: bool | None = True,
 ):
-    """counts: the recorded charged_event_counts (default {}); None writes a legacy line without it."""
+    """counts: the recorded charged_event_counts (default {}); None writes a legacy line without it.
+    confirmed: two agreeing, fully accounted reads stood behind the figure; None writes a line from before
+    it was recorded (unsettled until `ledger reconcile` confirms it)."""
     counts = {} if counts == () else counts
     line = {
         "event": "finished",
@@ -144,6 +152,8 @@ def _finished(
         "charged_usd": charged,
         "dataset_id": ds,
     }
+    if confirmed is not None:
+        line["confirmed"] = confirmed
     return line if counts is None else {**line, "charged_event_counts": counts}
 
 
@@ -863,7 +873,8 @@ def _replies(stub, *bodies):
 def _reconcile_all(ledger, api, **kw):
     kw.setdefault("now", lambda: NOW)
     kw.setdefault("sleep", lambda s: None)
-    return reconcile(ledger, api, **kw), settle_month(ledger, api, now=kw["now"])
+    settle = {k: kw[k] for k in ("now", "sleep", "settle_s") if k in kw}
+    return reconcile(ledger, api, **kw), settle_month(ledger, api, **settle)
 
 
 def test_zero_charge_with_counted_events_finishes_at_cap(plan, profile, lock, harness, api, ledger, stub_api):
@@ -891,14 +902,15 @@ def test_zero_charge_with_counted_events_finishes_at_cap(plan, profile, lock, ha
 
 
 def test_post_terminal_poll_catches_the_charge(plan, profile, lock, harness, api, ledger, stub_api):
-    # (d) $0 at the end and at the settle re-read, $0.08 on the first extra poll: no cap needed
+    # (d) $0 at the end and at the settle re-read, $0.08 on the first extra poll and again on the next:
+    # two agreeing reads confirm it, no cap needed
     _wire(stub_api)
     b0 = _charged(0, {"widget-result": 10})
     _replies(stub_api, b0, b0, _charged(0.08, {"widget-result": 10}))
     slept = []
     res = _go(plan, profile, lock, harness, api, ledger, sleep=slept.append, settle_s=7)
-    assert res.charged_usd == pytest.approx(0.08) and slept.count(7) == 2
-    assert len(stub_api.calls("GET", RUN_PATH)) == 3
+    assert res.charged_usd == pytest.approx(0.08) and slept.count(7) == 3
+    assert len(stub_api.calls("GET", RUN_PATH)) == 4
     assert ledger.month_to_date(NOW) == pytest.approx(0.08)
 
 
@@ -1067,7 +1079,7 @@ def test_mtd_keeps_the_highest_settled_charge(ledger):
     ledger.append(_priced("m1"))
     ledger.append(_finished("m1", charged=0.0, counts={"widget-result": 10}))
     settled = {"event": "settled", "ts": "2026-12-03T00:00:00Z", "run_id": "m1",
-               "charged_event_counts": {"widget-result": 10}}  # fmt: skip
+               "charged_event_counts": {"widget-result": 10}, "confirmed": True}  # fmt: skip
     assert ledger.settle({**settled, "charged_usd": 0.30})
     assert not ledger.settle({**settled, "charged_usd": 0.10})  # stale and lower: not appended
     assert [e["charged_usd"] for e in ledger.entries() if e["event"] == "settled"] == [0.30]
@@ -1109,14 +1121,19 @@ def test_settled_line_obeys_the_unsettled_rule(ledger):
     ledger.append(_finished("u1", charged=0.2))
     ledger.append(
         {"event": "settled", "ts": "2026-12-03T00:00:00Z", "run_id": "u1", "charged_usd": 0.0,
-         "charged_event_counts": {"widget-result": 4}}
+         "charged_event_counts": {"widget-result": 4}, "confirmed": True}
     )  # fmt: skip
     assert ledger.month_to_date(NOW) == pytest.approx(0.5)  # latest line wins, and it is unsettled
     ledger.append(
         {"event": "settled", "ts": "2026-12-04T00:00:00Z", "run_id": "u1", "charged_usd": 0.04,
-         "charged_event_counts": {"widget-result": 4}}
+         "charged_event_counts": {"widget-result": 4}, "confirmed": True}
     )  # fmt: skip
     assert ledger.month_to_date(NOW) == pytest.approx(0.2)  # settled again: the highest settled charge
+    ledger.append(
+        {"event": "settled", "ts": "2026-12-05T00:00:00Z", "run_id": "u1", "charged_usd": 0.04,
+         "charged_event_counts": {"widget-result": 4}, "confirmed": False}
+    )  # fmt: skip
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)  # an unconfirmed latest line: the cap again
 
 
 def test_settled_without_a_started_line_is_corruption(ledger):
@@ -1308,3 +1325,126 @@ def test_summaries_show_a_settled_charge(consumer, stub_api, monkeypatch, capsys
     assert summary["charged_usd"] == pytest.approx(0.02) and summary["unsettled"] is False
     assert cli.main([*h, "refresh", "widget-finder", "--in", "limit=10"]) == 0
     assert "unsettled" not in capsys.readouterr().out
+
+
+# --- B2: a charge is settled only when two terminal reads agree and Apify has accounted every charge --
+LATER = datetime(2026, 12, 11, 12, 5, tzinfo=UTC)  # a reconcile minutes after the run
+
+
+def _usage(usage, counts=None, accounted=None):
+    """A terminal run read: usageTotalUsd, chargedEventCounts and (when given) accountedChargedEventCounts."""
+    body = _charged(usage, {"widget-result": 5} if counts is None else counts)
+    if accounted is not None:
+        body["data"]["accountedChargedEventCounts"] = accounted
+    return body
+
+
+def _charge_lines(ledger):
+    return [e for e in ledger.entries() if e["event"] in ("finished", "settled")]
+
+
+def test_two_reads_that_disagree_leave_the_run_unsettled(plan, profile, lock, harness, api, ledger, stub_api):
+    # the consumer's case: $0.011 covers its counts, so the old rule settled it; Apify then settled at $0.014
+    _wire(stub_api)
+    _replies(stub_api, _usage(0.011), _usage(0.014))
+    res = _go(plan, profile, lock, harness, api, ledger, settle_polls=0)
+    assert res.unsettled is True
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)  # the cap, never $0.011 or $0.014
+    assert _charge_lines(ledger)[-1]["confirmed"] is False
+    # reconcile minutes later reads $0.014 again: two reads agree, apart by more than the settle delay
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
+    assert (rep.checked, rep.settled, rep.unsettled) == (1, 1, 0)
+    last = _charge_lines(ledger)[-1]
+    assert last["event"] == "settled" and last["confirmed"] is True
+    assert last["charged_usd"] == pytest.approx(0.014)
+    assert ledger.month_to_date(LATER) == pytest.approx(0.014)
+
+
+def test_a_figure_that_keeps_moving_through_every_poll_is_settled_by_reconcile(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api)
+    _replies(stub_api, *[_usage(x) for x in (0.011, 0.012, 0.013, 0.0135, 0.0138)])
+    res = _go(plan, profile, lock, harness, api, ledger)
+    assert res.unsettled is True and len(stub_api.calls("GET", RUN_PATH)) == 1 + 1 + 3
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
+    # one reconcile: the live figure moved ($0.014), so it re-reads once after the delay and both agree
+    _replies(stub_api, _usage(0.014))
+    slept = []
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER, sleep=slept.append, settle_s=10)
+    assert rep.unsettled == 0 and 10 in slept
+    assert _charge_lines(ledger)[-1]["charged_usd"] == pytest.approx(0.014)
+    assert ledger.month_to_date(LATER) == pytest.approx(0.014)
+
+
+def test_agreeing_reads_are_not_enough_while_apify_has_not_accounted_every_charge(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    # every in-run read says $0.011, but only 4 of the 5 charged events are accounted for billing yet
+    _wire(stub_api)
+    _replies(stub_api, _usage(0.011, accounted={"widget-result": 4}))
+    res = _go(plan, profile, lock, harness, api, ledger)
+    assert res.unsettled is True
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
+    # the last charge is accounted and the total lands at $0.014: one reconcile confirms it
+    _replies(stub_api, _usage(0.014, accounted={"widget-result": 5}))
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
+    assert rep.unsettled == 0
+    assert ledger.month_to_date(LATER) == pytest.approx(0.014)
+
+
+def test_an_event_missing_from_the_accounted_map_counts_as_unaccounted(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api)
+    counts = {"widget-result": 5, "widget-detail": 1}
+    _replies(stub_api, _usage(0.02, counts=counts, accounted={"widget-result": 5}))
+    assert _go(plan, profile, lock, harness, api, ledger).unsettled is True
+
+
+def test_agreeing_accounted_reads_settle_inside_the_run(plan, profile, lock, harness, api, ledger, stub_api):
+    _wire(stub_api)
+    _replies(stub_api, _usage(0.011, accounted={"widget-result": 5}))
+    res = _go(plan, profile, lock, harness, api, ledger)
+    assert res.unsettled is False and res.charged_usd == pytest.approx(0.011)
+    assert _charge_lines(ledger)[-1]["confirmed"] is True
+    # nothing changed live: reconcile appends nothing and never downgrades the confirmed line
+    n = len(ledger.entries())
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
+    assert len(ledger.entries()) == n and rep.unsettled == 0
+
+
+def test_reconcile_needs_a_second_read_for_a_line_written_moments_ago(ledger, api, stub_api):
+    ledger.append(_priced(RUN_ID, ts="2026-12-11T11:59:00Z"))
+    ledger.append(
+        {**_finished(RUN_ID, charged=0.011, ts="2026-12-11T12:00:00Z", counts={"widget-result": 5}),
+         "confirmed": False}
+    )  # fmt: skip
+    _replies(stub_api, _usage(0.011), _usage(0.014))  # same figure now, moved by the re-read
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: NOW)
+    assert rep.unsettled == 1 and ledger.month_to_date(NOW) == pytest.approx(0.5)
+    assert _charge_lines(ledger)[-1]["charged_usd"] == pytest.approx(0.014)
+
+
+def test_a_legacy_line_counts_at_its_cap_until_reconcile_confirms_the_real_charge(ledger, api, stub_api):
+    # the run that exposed this: a line written by the old rule, settled at $0.011; the true charge is $0.014
+    ledger.append(_priced(RUN_ID, ts="2026-12-11T11:00:00Z"))
+    ledger.append(_finished(RUN_ID, charged=0.011, ts="2026-12-11T11:01:00Z", counts={"widget-result": 5},
+                            confirmed=None))  # fmt: skip
+    assert "confirmed" not in _charge_lines(ledger)[-1]
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)  # no longer trusted at $0.011
+    _replies(stub_api, _usage(0.014))
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
+    assert (rep.checked, rep.settled, rep.unsettled) == (1, 1, 0)
+    last = _charge_lines(ledger)[-1]
+    assert last["confirmed"] is True and last["charged_usd"] == pytest.approx(0.014)
+    assert ledger.month_to_date(LATER) == pytest.approx(0.014)
+
+
+def test_a_legacy_line_whose_live_charge_agrees_is_confirmed_by_reconcile(ledger, api, stub_api):
+    ledger.append(_priced(RUN_ID, ts="2026-12-11T11:00:00Z"))
+    ledger.append(_finished(RUN_ID, charged=0.014, ts="2026-12-11T11:01:00Z", counts={"widget-result": 5},
+                            confirmed=None))  # fmt: skip
+    _replies(stub_api, _usage(0.014))
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
+    assert rep.settled == 1 and ledger.month_to_date(LATER) == pytest.approx(0.014)

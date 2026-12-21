@@ -20,6 +20,20 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Fixed
 
+- **Money:** `run`, `fetch` and `ledger reconcile` declared a pay-per-event charge settled from one
+  post-run re-read once it covered its own counts. A consumer recorded $0.011 (`unsettled: false`) for a
+  run Apify settled at $0.014 seconds later. A charge now counts only once **confirmed**: two terminal
+  reads a settle delay apart agree (charge and counts), and Apify has accounted every charged event
+  (`accountedChargedEventCounts` covers `chargedEventCounts`, when the run reports it; an event missing
+  from that map counts as unaccounted). Until then the run counts at its per-run cap. Ledger
+  `finished`/`settled` lines gain `confirmed` (`schemas/ledger-entry.v1.json`); `ledger reconcile`
+  confirms a line whose figure still agrees after the delay, or reads a moved figure once more after one
+  shared delay and confirms it when both reads agree.
+- **Migration:** a ledger line without `confirmed` (every line written before this fix) is unsettled and
+  counts at its cap. Month-to-date therefore rises to the caps of this month's earlier runs until one
+  `ledger reconcile` confirms them, and a run Apify no longer has (HTTP 404) stays at its cap. Earlier
+  months are not re-read, so their `ledger`/`spend` totals show caps (display only). Not a `profiles.v1`
+  or transforms-grammar change.
 - `actor push-check` ran the tests with `python` from `PATH`, which the CLI's own wrapper shadows with an
   interpreter that has no pytest; it now uses `$NIX_APIFY_TEST_PYTHON` when set (mkConsumer sets it).
 - ISO-8601 output zero-pads years < 1000 on Linux (now matches macOS): one `iso_utc` helper formats

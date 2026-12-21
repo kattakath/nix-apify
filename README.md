@@ -23,8 +23,11 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   (exit 3) before any spend. A run counts at its cap until its actual charge is known and settled:
   a charge below the start fee plus its own charged events at the locked prices (the start fee alone,
   exceeded, for a `MAX`-tier lock) is preliminary, and `ledger reconcile` re-reads this month's runs
-  to record the charge once it lands. Ledgers written before this rule have no charged event counts:
-  their finished runs count at the cap until one `ledger reconcile` in the current month.
+  to record the charge once it lands. A figure is never trusted from one read: it is **confirmed** only
+  when two terminal reads at least a settle delay apart agree and Apify has accounted every charged event
+  (`accountedChargedEventCounts` covers `chargedEventCounts`, when reported); until then the run counts
+  at its cap. Ledger lines written before either rule (no charged event counts, or no `confirmed`)
+  count at the cap until one `ledger reconcile` in the current month confirms them.
 - **Pay-per-event only (for other people's Actors).** Any other pricing model, or platform usage billed to the user, is refused
   (exit 4). So is an Actor the token's user owns (exit 4, `use profile add --mode compute`), checked via
   `GET /users/me` at `profile add` and before every pay-per-event run: your own Actor runs in compute mode

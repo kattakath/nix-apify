@@ -34,12 +34,14 @@ from nix_apify.filter import preflight
 from nix_apify.ledger import (
     COMPUTE_FIELDS,
     PRICE_FIELDS,
+    SETTLE_EPSILON,
     TERMINAL,
     Ledger,
     Prices,
     charge_unsettled,
     prices_of_lock,
     run_line_fields,
+    same_charge,
     validate_run_id,
 )
 from nix_apify.normalize import NormalizeResult, canonical_ts, normalize_run, write_run_context
@@ -65,8 +67,12 @@ from nix_apify.transforms import iso_utc, month_key
 
 DEFAULT_DEADLINE_S = 3600
 POLL_PAUSE_S = 2.0
-SETTLE_S = 10.0  # Apify advises re-reading cost figures ~10 s after a run ends
-SETTLE_POLLS = 3  # extra re-reads, SETTLE_S apart, while the charge is still unsettled
+# the gap between two reads that must agree before a charge is confirmed (`_settled`, `settle_month`).
+# Apify gives no fixed delay: usageTotalUsd "can still change after the run finishes, while Apify accounts
+# for the last charged events" (docs.apify.com/integrations/whitelabel), so agreement plus
+# accountedChargedEventCounts (`_accounted`) decide, and this only spaces the reads
+SETTLE_S = 10.0
+SETTLE_POLLS = 3  # extra re-reads, SETTLE_S apart, while the charge is unconfirmed or still unsettled
 
 
 @dataclass(frozen=True)
@@ -184,7 +190,41 @@ def _with_counts(entry: dict[str, Any], counts: dict[str, Any] | None) -> dict[s
     return entry if counts is None else {**entry, "charged_event_counts": counts}
 
 
-def _finished_entry(run: dict[str, Any], run_id: str, now: datetime) -> dict[str, Any]:
+def _accounted(run: dict[str, Any]) -> bool:
+    """Has Apify accounted every charged event for billing? `accountedChargedEventCounts` (pay-per-event
+    runs only) counts the charges already accounted; until it covers `chargedEventCounts`, `usageTotalUsd`
+    can still rise (docs.apify.com/api/v2/actor-run-get; docs.apify.com/integrations/whitelabel: "The value
+    can still change after the run finishes, while Apify accounts for the last charged events"). An event
+    missing from the map has 0 accounted. No map at all (compute runs, or not reported): no signal, so two
+    agreeing reads must do. Unreadable: not accounted (fail closed)."""
+    accounted = run.get("accountedChargedEventCounts")
+    if accounted is None:
+        return True
+    counts = _event_counts(run)
+    if not isinstance(accounted, dict) or counts is None:
+        return False
+    for name, n in counts.items():
+        got = _usd(accounted.get(name, 0))
+        if got is None or got + SETTLE_EPSILON < float(n):
+            return False
+    return True
+
+
+def _agree(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Two terminal reads show the same charge and the same charged event counts."""
+    (ca, na), (cb, nb) = _charge(a), _charge(b)
+    if ca is None or cb is None or abs(ca - cb) > SETTLE_EPSILON:
+        return False
+    return na == nb
+
+
+def _matches(line: dict[str, Any], run: dict[str, Any]) -> bool:
+    """A recorded charge line shows the same charge and counts as this read."""
+    charged, counts = _charge(run)
+    return charged is not None and same_charge(line, _with_counts({"charged_usd": charged}, counts))
+
+
+def _finished_entry(run: dict[str, Any], run_id: str, now: datetime, confirmed: bool) -> dict[str, Any]:
     dataset = run.get("defaultDatasetId")
     charged, counts = _charge(run)
     entry = {
@@ -194,6 +234,20 @@ def _finished_entry(run: dict[str, Any], run_id: str, now: datetime) -> dict[str
         "status": run["status"],
         "charged_usd": charged,
         "dataset_id": dataset if isinstance(dataset, str) and dataset else None,
+        "confirmed": confirmed,
+    }
+    return _with_counts(entry, counts)
+
+
+def _settle_entry(run: dict[str, Any] | None, run_id: str, now: datetime, confirmed: bool) -> dict[str, Any]:
+    """A `settled` line from a read; None: the run is running again, so its charge is not final."""
+    charged, counts = _charge(run) if run is not None else (None, None)
+    entry = {
+        "event": "settled",
+        "ts": ts(now),
+        "run_id": run_id,
+        "charged_usd": charged,
+        "confirmed": confirmed,
     }
     return _with_counts(entry, counts)
 
@@ -206,20 +260,23 @@ def _settled(
     settle_s: float | None,
     polls: int = SETTLE_POLLS,
     prices: Prices | None = None,
-) -> dict[str, Any]:
-    """Re-read a terminal run after the settle delay: its first usage figure may be preliminary. While
-    the charge is still unsettled (the ledger's one rule, at the run's projection prices), poll up to
-    `polls` more times."""
+) -> tuple[dict[str, Any], bool]:
+    """Re-read a terminal run after the settle delay, never trusting the first terminal read: a figure is
+    CONFIRMED when two terminal reads one delay apart agree (charge and counts) and Apify has accounted
+    every charged event (`_accounted`). While it is unconfirmed or still unsettled under the ledger's rule
+    (at the run's projection prices), poll up to `polls` more times. Returns (last read, confirmed)."""
     delay = SETTLE_S if settle_s is None else settle_s
-    current = first
-    for attempt in range(1 + max(0, polls)):
-        if attempt and not charge_unsettled(*_charge(current), prices):
-            break
+    current, confirmed = first, False
+    for _attempt in range(1 + max(0, polls)):
         sleep(delay)
         again = api.get_run(run_id, wait_s=0)
-        if again.get("status") in TERMINAL:
-            current = again
-    return current
+        if again.get("status") not in TERMINAL:
+            continue
+        previous, current = current, again
+        confirmed = _agree(previous, current) and _accounted(current)
+        if confirmed and not charge_unsettled(*_charge(current), prices):
+            break
+    return current, confirmed
 
 
 def _unknown(intent_id: str, why: str) -> HarnessError:
@@ -343,8 +400,8 @@ def run(
         sleep(POLL_PAUSE_S)
 
     # still unsettled after the polls: `finished` is written anyway and counts at the cap until reconcile
-    current = _settled(api, run_id, current, sleep, settle_s, settle_polls, prices)
-    entry = _finished_entry(current, run_id, now())
+    current, confirmed = _settled(api, run_id, current, sleep, settle_s, settle_polls, prices)
+    entry = _finished_entry(current, run_id, now(), confirmed)
     ledger.close(entry)
     _charged, unsettled, _cap = ledger.charge_status(run_id)
     result = RunResult(
@@ -372,8 +429,10 @@ def reconcile(
         current = api.get_run(run_id, wait_s=0)
         if current.get("status") not in TERMINAL:
             continue
-        current = _settled(api, run_id, current, sleep, settle_s, settle_polls, ledger.prices_of(run))
-        if ledger.close(_finished_entry(current, run_id, now())):
+        current, confirmed = _settled(
+            api, run_id, current, sleep, settle_s, settle_polls, ledger.prices_of(run)
+        )
+        if ledger.close(_finished_entry(current, run_id, now(), confirmed)):
             closed.append(run_id)
     return closed
 
@@ -385,31 +444,71 @@ class SettleReport:
     unsettled: int  # closed runs of this month still counted at their cap
 
 
-def settle_month(ledger: Ledger, api: ApifyApi, *, now: Callable[[], datetime] = utc_now) -> SettleReport:
-    """Re-read every CLOSED run whose `started` line is in the current UTC month (one GET each, no
-    other month) and append a `settled` line when the live charge or counts differ from the latest
-    recorded (never below the highest settled charge: `Ledger.settle`). A run the API shows as not
-    terminal again (e.g. resurrected) gets a `settled` line with a null charge, so it counts at its cap.
-    A terminal run with no charge figure, or one that is gone (HTTP 404), records nothing."""
+def _reread(api: ApifyApi, run_id: str) -> dict[str, Any] | None:
+    """The live run, or None when it is gone (HTTP 404, e.g. past retention: it keeps its recorded line)."""
+    try:
+        return api.get_run(run_id, wait_s=0)
+    except HarnessError as err:
+        if err.status == 404:
+            return None
+        raise  # auth, 5xx, network: the operator must see it
+
+
+def settle_month(
+    ledger: Ledger,
+    api: ApifyApi,
+    *,
+    now: Callable[[], datetime] = utc_now,
+    sleep: Callable[[float], None] = time.sleep,
+    settle_s: float | None = None,
+) -> SettleReport:
+    """Re-read every CLOSED run whose `started` line is in the current UTC month (no other month) and
+    CONFIRM its charge: two terminal reads at least one settle delay apart that agree, with every charged
+    event accounted (`_accounted`). The first read is compared with the latest recorded line when that
+    line is old enough; otherwise (the figure moved, or the line is too recent) the run is read once more
+    after ONE shared delay. A `settled` line is appended when the charge or counts changed, or when an
+    unconfirmed (or legacy) line is now confirmed; never below the highest settled charge (`Ledger.settle`).
+    A run the API shows as not terminal again (e.g. resurrected) gets a `settled` line with a null charge,
+    so it counts at its cap. A terminal run with no charge figure, or one that is gone (HTTP 404), records
+    nothing."""
+    delay = SETTLE_S if settle_s is None else settle_s
     month = month_key(now())
     checked = settled = 0
+    again: list[tuple[str, dict[str, Any]]] = []  # (run id, first read) to read once more after the delay
     for run_id, run in ledger.runs().items():
         if run["finished"] is None or not run["started"]["ts"].startswith(month):
             continue
         checked += 1
-        try:
-            current = api.get_run(run_id, wait_s=0)
-        except HarnessError as err:
-            if err.status == 404:  # gone (e.g. past retention): it keeps its recorded charge
-                continue
-            raise  # auth, 5xx, network: the operator must see it
-        charged, counts = _charge(current)
-        if current.get("status") not in TERMINAL:
-            charged = None  # running again: whatever it shows now is not final
-        elif charged is None:
+        current = _reread(api, run_id)
+        if current is None:
             continue
-        entry = {"event": "settled", "ts": ts(now()), "run_id": run_id, "charged_usd": charged}
-        settled += ledger.settle(_with_counts(entry, counts))
+        if current.get("status") not in TERMINAL:  # running again: whatever it shows now is not final
+            settled += ledger.settle(_settle_entry(None, run_id, now(), False))
+            continue
+        if _charge(current)[0] is None:
+            continue
+        latest = ledger.charge_line(run)  # a closed run always has one: its finished line
+        if latest is not None and _matches(latest, current):
+            if latest.get("confirmed") is True:
+                continue  # nothing changed since a confirmed figure
+            aged = (now() - _parse_ts(latest["ts"])).total_seconds() >= delay
+            if aged and _accounted(current):  # the recorded read and this one, a delay apart, agree
+                settled += ledger.settle(_settle_entry(current, run_id, now(), True))
+                continue
+        again.append((run_id, current))
+    if again:
+        sleep(delay)
+    for run_id, first in again:
+        current = _reread(api, run_id)
+        if current is None:
+            continue
+        if current.get("status") not in TERMINAL:
+            settled += ledger.settle(_settle_entry(None, run_id, now(), False))
+            continue
+        if _charge(current)[0] is None:
+            continue
+        confirmed = _agree(first, current) and _accounted(current)
+        settled += ledger.settle(_settle_entry(current, run_id, now(), confirmed))
     unsettled = sum(
         1
         for run in ledger.runs().values()
@@ -518,8 +617,10 @@ def fetch(
         status = current.get("status")
         if status not in TERMINAL:
             raise HarnessError(EXIT_FAILURE, f"run {run_id} is still {status}; fetch it when it has ended")
-        current = _settled(api, run_id, current, sleep, settle_s, settle_polls, ledger.prices_of(entry))
-        fin = _finished_entry(current, run_id, now())
+        current, confirmed = _settled(
+            api, run_id, current, sleep, settle_s, settle_polls, ledger.prices_of(entry)
+        )
+        fin = _finished_entry(current, run_id, now(), confirmed)
         ledger.close(fin)
     if fin["status"] != "SUCCEEDED":
         raise HarnessError(EXIT_UPSTREAM, f"run {run_id} ended {fin['status']}; nothing to fetch")

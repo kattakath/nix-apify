@@ -89,7 +89,8 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     lg = sub.add_parser(
         "ledger",
         help="per-month totals and open runs; `reconcile` closes finished open runs and re-reads this "
-        "month's closed runs, recording a changed charge (an unsettled one counts at its cap)",
+        "month's closed runs, recording a changed or newly confirmed charge (an unsettled one counts at "
+        "its cap)",
     )
     lg.add_argument("action", nargs="?", choices=["reconcile", "resolve"])
     lg.add_argument("intent_id", nargs="?", help="with `resolve`: the open intent to resolve")
