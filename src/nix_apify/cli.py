@@ -191,7 +191,7 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     pe = pss.add_parser(
         "export",
         help="offline: write every profile and its lock as one profiles.v1 JSON document, validated against "
-        "schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on a "
+        "schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on "
         "uncommitted changes under actors/, records/, pipelines/ or harness.toml unless --allow-dirty, mixed record "
         "contracts, an invalid profile or map line; or 4/5 as profile validate)",
     )
