@@ -61,6 +61,13 @@
       "required": ["aliases"],
       "properties": {
         "defaults": { "type": "object" },
+        "require_any": {
+          "description": "Knob names (keys of aliases): `plan` refuses (exit 2) unless the resolved input sets at least one of their input properties (a knob or a default; null, a blank string, [] and {} are not set). Not in profiles.v1 and not in the plan hash.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "aliases": {
           "description": "knob -> input property. A ppe profile requires `limit` (it bounds the projection); a compute profile does not (R-P2-2).",
           "type": "object",

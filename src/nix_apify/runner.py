@@ -45,7 +45,15 @@ from nix_apify.ledger import (
     validate_run_id,
 )
 from nix_apify.normalize import NormalizeResult, canonical_ts, normalize_run, write_run_context
-from nix_apify.plan import Plan, check_cap, check_minimal_cap, make_plan, plan_hash_of, write_plan
+from nix_apify.plan import (
+    Plan,
+    check_cap,
+    check_minimal_cap,
+    check_required_input,
+    make_plan,
+    plan_hash_of,
+    write_plan,
+)
 from nix_apify.pricing import (
     COMPUTE,
     PPE,
@@ -116,6 +124,7 @@ def revalidate_plan(plan: Plan, profile: Profile, lock: Lock) -> Plan:
         raise HarnessError(
             EXIT_DRIFT, f"{plan.slug}: plan {plan.plan_hash} no longer matches the lock; re-plan"
         )
+    check_required_input(profile, plan.input)  # a plan stored before the profile required a knob
     errors = list(jsonschema.Draft202012Validator(lock.input_schema).iter_errors(plan.input))
     if errors:
         raise HarnessError(EXIT_USAGE, f"{plan.slug}: plan input no longer valid for the lock")

@@ -353,3 +353,16 @@ def test_export_refuses_a_pipeline_whose_source_has_no_default_limit(consumer, c
     assert export(consumer) == EXIT_USAGE
     err = capsys.readouterr().err
     assert "beta-details" in err and "default limit" in err
+
+
+def test_require_any_is_not_exported(consumer, capsys):
+    # [input] require_any is a plan-time guard of this core: profiles.v1 does not carry it (byte-identical)
+    export(consumer)
+    before = capsys.readouterr().out
+    alpha = consumer / "actors" / "alpha.toml"
+    alpha.write_text(
+        alpha.read_text().replace("[input.aliases]", '[input]\nrequire_any = ["query"]\n\n[input.aliases]')
+    )
+    git(consumer, "commit", "-qam", "require_any")
+    export(consumer)
+    assert _without_commit(capsys.readouterr().out) == _without_commit(before)

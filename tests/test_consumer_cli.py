@@ -194,3 +194,30 @@ def test_agents_md_needs_claude_md(consumer):
 
 def test_example_agents_md_is_current():
     assert run("--harness", str(EXAMPLE / "harness.toml"), "claude-md", "--check") == EXIT_OK
+
+
+# ── [input] require_any ──────────────────────────────────────────────────────
+
+
+def _require(consumer: Path, line: str) -> None:
+    alpha = consumer / "actors" / "alpha.toml"
+    text = alpha.read_text()
+    alpha.write_text(text.replace("[input.aliases]", f"[input]\nrequire_any = {line}\n\n[input.aliases]"))
+
+
+def test_plan_without_a_required_knob_exits_2_naming_them(consumer, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("EXAMPLE_STATE", str(tmp_path / "state"))
+    _require(consumer, '["query", "urls"]')
+    rc = run("--harness", str(consumer / "harness.toml"), "plan", "alpha", "--in", "limit=5")
+    err = capsys.readouterr().err
+    assert rc == EXIT_USAGE and "query" in err and "urls" in err
+    assert not (tmp_path / "state" / "plans").exists() or not any((tmp_path / "state" / "plans").iterdir())
+    assert run("--harness", str(consumer / "harness.toml"), "plan", "alpha", "--in", "limit=5",
+               "--in", "query=gadgets") == EXIT_OK  # fmt: skip
+
+
+def test_require_any_naming_a_knob_the_profile_does_not_alias_exits_2(consumer, capsys):
+    _require(consumer, '["query", "keywords"]')
+    rc = run("--harness", str(consumer / "harness.toml"), "profile", "validate", "alpha")
+    out = capsys.readouterr()
+    assert rc == EXIT_USAGE and "keywords" in out.out + out.err

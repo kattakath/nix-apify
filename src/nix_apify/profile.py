@@ -34,6 +34,7 @@ class Profile:
     events: dict[str, str] = field(default_factory=dict)  # [cost] events: label -> Apify event name
     input_defaults: dict[str, Any] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
+    require_any: list[str] = field(default_factory=list)  # [input] require_any: knob names, one must be set
     map: dict[str, str] = field(default_factory=dict)
     drop: list[str] = field(default_factory=list)
     mode: Literal["ppe", "compute"] = "ppe"  # [cost] mode: compute = your own Actor (R-P2-2)
@@ -134,6 +135,13 @@ def load_profile(path: Path) -> Profile:
     inp = raw["input"]
     slug = path.name.removesuffix(".toml")
     _check_map(slug, mapping, drop)
+    require_any = list(inp.get("require_any", []))
+    unaliased = [k for k in require_any if k not in inp["aliases"]]
+    if unaliased:
+        raise HarnessError(
+            EXIT_USAGE,
+            f"{slug}: [input] require_any names knob(s) {unaliased} that [input.aliases] does not map",
+        )
     cost = raw["cost"]
     return Profile(
         slug=path.name.removesuffix(".toml"),
@@ -144,6 +152,7 @@ def load_profile(path: Path) -> Profile:
         events=dict(cost.get("events", {})),  # the schema requires events for ppe
         input_defaults=dict(inp.get("defaults", {})),
         aliases=dict(inp["aliases"]),
+        require_any=require_any,
         map=mapping,
         drop=drop,
         mode=cost.get("mode", "ppe"),

@@ -76,6 +76,16 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Added
 
+- **`[input] require_any`** in `actor-profile.v1` (optional): a list of knob names (keys of
+  `[input.aliases]`). `plan`, `refresh` and `pipeline plan` refuse with exit 2, naming the knobs, unless the
+  resolved input (a knob or a profile default) sets at least one of their input properties. Null, a blank
+  string, `[]` and `{}` do not count. `run` re-checks a stored plan the same way.
+  - **Why:** a search-style Actor planned with none of its query inputs was paid for and returned only an
+    error row.
+  - **Load:** a name that `[input.aliases]` does not map exits 2.
+  - **Unchanged:** the plan hash and `profiles.v1` (byte-identical, tested). A profile using the key does
+    not load on an older core (`additionalProperties: false`).
+
 - `profile repin <slug> [--build N.N.N | --latest]`: re-pins a pay-per-event profile to its Actor's
   `latest` build (default) or a named SUCCEEDED build, reading the Actor live and read-only. It rewrites
   the lock (build id and number, prices and tier, scrubbed input schema, schema hashes, `locked_at`) and

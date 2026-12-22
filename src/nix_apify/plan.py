@@ -71,6 +71,26 @@ def _resolve_limit(profile: Profile, lock: Lock, field: str, knobs: dict[str, An
     )
 
 
+def _is_set(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list | dict):
+        return bool(value)
+    return True
+
+
+def check_required_input(profile: Profile, inp: dict[str, Any]) -> None:
+    """[input] require_any: the resolved input must set at least one of the named knobs' input properties
+    (a knob or a profile default), so a plan never pays for a run that can only error on its input."""
+    if profile.require_any and not any(_is_set(inp.get(profile.aliases[k])) for k in profile.require_any):
+        knobs = ", ".join(profile.require_any)
+        raise HarnessError(
+            EXIT_USAGE, f"{profile.slug}: the input needs at least one of the knobs {knobs} (--in <knob>=...)"
+        )
+
+
 def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knobs: list[str]) -> Plan:
     check_pricing_model(profile.slug, lock)
     validate_against_lock(profile, lock)
@@ -87,6 +107,7 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
     inp = dict(profile.input_defaults)
     for name, value in parsed.items():
         inp[profile.aliases[name]] = value
+    check_required_input(profile, inp)  # before the limit: exit 2 (fix the input) is never masked by 3
     # a compute run is bounded by its timeout, not its items (R-P2-2): its limit is optional, 0 = none
     limit = 0
     if profile.mode == "ppe" or "limit" in parsed:
@@ -100,6 +121,7 @@ def make_plan(profile: Profile, lock: Lock, knobs: dict[str, str], declared_knob
 def plan_from_input(profile: Profile, lock: Lock, inp: dict[str, Any], limit: int) -> Plan:
     """The resolved input to a plan: validate against the locked schema, project, cap, hash. make_plan
     and a pipeline's enrich run (its input derived from the source run) share it."""
+    check_required_input(profile, inp)
     errors = sorted(
         jsonschema.Draft202012Validator(lock.input_schema).iter_errors(inp),
         key=lambda e: list(e.absolute_path),

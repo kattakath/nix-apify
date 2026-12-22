@@ -221,3 +221,51 @@ def test_revalidate_refuses_cap_below_minimal(profile, lock):
     with pytest.raises(HarnessError) as e:
         revalidate_plan(plan, profile, dataclasses.replace(lock, minimal_max_total_charge_usd=0.6))
     assert e.value.code == EXIT_COST
+
+
+# --- [input] require_any: a plan must set at least one of the named knobs ----------------------
+@pytest.mark.parametrize(
+    "knobs",
+    [
+        {"limit": "5"},  # none of them
+        {"limit": "5", "query": ""},  # an empty string is not set
+        {"limit": "5", "query": "   "},  # nor is whitespace
+        {"limit": "5", "urls": "[]"},  # nor an empty list
+        {"limit": "5", "urls": "null"},  # nor null
+    ],
+)
+def test_require_any_refuses_a_plan_with_none_of_the_knobs(profile, lock, knobs):
+    p = dataclasses.replace(profile, require_any=["query", "urls"])
+    with pytest.raises(HarnessError) as e:
+        make_plan(p, lock, knobs, KNOBS)
+    assert e.value.code == EXIT_USAGE
+    assert "query" in e.value.msg and "urls" in e.value.msg
+
+
+@pytest.mark.parametrize("knobs", [{"limit": "5", "query": "gadgets"}, {"limit": "5", "urls": '["u"]'}])
+def test_require_any_accepts_any_one_knob(profile, lock, knobs):
+    p = dataclasses.replace(profile, require_any=["query", "urls"])
+    plan = make_plan(p, lock, knobs, KNOBS)
+    assert plan.plan_hash == make_plan(profile, lock, knobs, KNOBS).plan_hash  # the hash does not move
+
+
+def test_require_any_is_met_by_a_profile_default(profile, lock):
+    p = dataclasses.replace(profile, require_any=["query"], input_defaults={"searchQuery": "gadgets"})
+    assert make_plan(p, lock, {"limit": "5"}, KNOBS).input["searchQuery"] == "gadgets"
+
+
+def test_require_any_refuses_before_the_limit_is_resolved(profile, lock):
+    # exit 2 (fix the input) is not masked by exit 3 (no limit to project from)
+    p = dataclasses.replace(profile, require_any=["query"])
+    with pytest.raises(HarnessError) as e:
+        make_plan(p, dataclasses.replace(lock, input_schema={}), {}, KNOBS)
+    assert e.value.code == EXIT_USAGE and "query" in e.value.msg
+
+
+def test_revalidate_refuses_a_stored_plan_without_the_required_knobs(profile, lock):
+    from nix_apify.runner import revalidate_plan
+
+    plan = make_plan(profile, lock, {"limit": "5"}, KNOBS)  # planned before the profile required it
+    with pytest.raises(HarnessError) as e:
+        revalidate_plan(plan, dataclasses.replace(profile, require_any=["query", "urls"]), lock)
+    assert e.value.code == EXIT_USAGE and "query" in e.value.msg
