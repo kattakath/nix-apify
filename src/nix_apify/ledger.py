@@ -73,6 +73,11 @@ def _counted(counts: dict[str, Any]) -> dict[str, Any]:
     return {name: n for name, n in counts.items() if name not in START_EVENTS}
 
 
+def _charged_any(counts: dict[str, Any]) -> bool:
+    """Did the run charge any event at all (the start event included)?"""
+    return any(float(n) > 0 for n in counts.values())
+
+
 def charge_floor(counts: dict[str, Any], prices: Prices) -> float:
     """What the counted events cost at least: the start fee + count x price per priced event (an
     unpriced event adds 0). A MAX-tier lock holds the WORST tier price, not the user's, so its events
@@ -88,6 +93,7 @@ def charge_unsettled(charged: Any, counts: Any, prices: Prices | None) -> bool:
     when there is no figure, no readable counts, or the figure does not cover its own counts at the
     projection prices; a run that charged an event the floor prices at 0 (every event under a MAX-tier
     lock, an event the lock does not price under any tier) must cost strictly MORE than the floor.
+    A $0 figure with no event counted above 0 (the start event included) is settled: nothing was charged.
     Without prices (a legacy line and no lock to read) only a $0 figure is unsettled.
     A COMPUTE run has no events to cover: it is unsettled until its figure is reported and above $0."""
     if prices == COMPUTE:
@@ -97,6 +103,12 @@ def charge_unsettled(charged: Any, counts: Any, prices: Prices | None) -> bool:
     if prices is None:
         return charged == 0
     charged = float(charged)
+    if charged <= SETTLE_EPSILON and not _charged_any(counts):
+        # a run that charged NOTHING (no event counted above 0, the start event included: e.g. it failed
+        # on bad input before the start event) owes nothing; the start fee is in the floor only once
+        # charged. Settling still needs `confirmed` (two agreeing reads), so a $0 that is merely
+        # preliminary with no event reported yet stays at the cap until reads agree.
+        return False
     floor = charge_floor(counts, prices)
     if charged + SETTLE_EPSILON < floor:
         return True

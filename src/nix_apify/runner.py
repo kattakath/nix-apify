@@ -182,7 +182,13 @@ def _event_counts(run: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _charge(run: dict[str, Any]) -> tuple[float | None, dict[str, Any] | None]:
-    return _usd(run.get("usageTotalUsd")), _event_counts(run)
+    """(usageTotalUsd, chargedEventCounts). Counts that are ABSENT (missing or null) on a run that
+    charged exactly $0 read as `{}`, nothing charged, so the run can settle at $0 once two reads agree;
+    absent counts beside a charge, or unreadable ones, stay None (unsettled)."""
+    charged, counts = _usd(run.get("usageTotalUsd")), _event_counts(run)
+    if counts is None and charged == 0 and run.get("chargedEventCounts") is None:
+        counts = {}
+    return charged, counts
 
 
 def _with_counts(entry: dict[str, Any], counts: dict[str, Any] | None) -> dict[str, Any]:

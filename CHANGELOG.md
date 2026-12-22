@@ -123,6 +123,17 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Fixed
 
+- **Money: a run that charged nothing never settled.** The floor always added the start fee, so a run
+  that charged no event at all (for example, it failed on bad input before the start event) and reported
+  $0 stayed unsettled at its cap for good, and month-to-date over-counted.
+  - **Now:** a $0 charge with no event counted above 0 (the start event included) is settled at $0. It
+    still needs `confirmed` (two agreeing terminal reads a settle delay apart), as every figure does.
+  - **Absent counts** (`chargedEventCounts` missing or null) on a $0 read are recorded as `{}`. Absent
+    counts beside a charge, and unreadable counts, are still left out, so that run stays at its cap.
+  - **Unchanged (fail-safe):** $0 with any event counted (start included) stays unsettled, as does a
+    figure above $0 but below the start fee with nothing counted, and a line without prices.
+  - **Existing lines heal:** `ledger reconcile` re-reads a $0 run recorded without counts, records `{}`,
+    and confirms it once two reads agree. This revises ruling I1 ("$0 + `{}` is below the floor").
 - The token's user (`GET /users/me`, the pay-per-event owner check) is read once per API client and kept
   in memory only (never on disk); a failed read is not kept. The CLI already made one call per command, so
   a single-run process is unchanged; a library caller that runs several times on one client now makes one

@@ -23,7 +23,8 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   (exit 3) before any spend. A run counts at its cap until its actual charge is known and settled:
   a charge below the start fee plus its own charged events at the locked prices (the start fee alone,
   exceeded, for a `MAX`-tier lock) is preliminary, and `ledger reconcile` re-reads this month's runs
-  to record the charge once it lands. A figure is never trusted from one read: it is **confirmed** only
+  to record the charge once it lands. A run that charged nothing (every count 0 or no counts, start
+  event included, and a $0 charge: e.g. it failed on its input) settles at $0 once confirmed. A figure is never trusted from one read: it is **confirmed** only
   when two terminal reads at least a settle delay apart agree and Apify has accounted every charged event
   (`accountedChargedEventCounts` covers `chargedEventCounts`, when reported); until then the run counts
   at its cap. Ledger lines written before either rule (no charged event counts, or no `confirmed`)

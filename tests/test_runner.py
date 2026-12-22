@@ -1022,14 +1022,15 @@ def test_started_line_records_the_lock_tier(plan, profile, lock, harness, api, l
         assert [e for e in ledger.entries() if e["event"] == kind][0]["price_tier"] == lock.price_tier
 
 
-def test_zero_with_no_counted_events_is_unsettled_when_a_start_fee_applies(ledger):
-    # I1: $0 + {} is below the floor whenever the run had a start fee
+def test_zero_with_no_counted_events_settles_at_zero_once_confirmed(ledger):
+    # I1, revised: the start fee is in the floor only once the run charged something; a confirmed $0
+    # with nothing counted owes nothing, with or without a start fee in the lock
     ledger.append(_priced("z1"))
     ledger.append(_finished("z1", charged=0.0, counts={}))
-    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.0)
     ledger.append(_priced("z2", start_fee_usd=0.0, event_prices={"widget-result": 0.002}))
     ledger.append(_finished("z2", charged=0.0, counts={"widget-result": 0}))
-    assert ledger.month_to_date(NOW) == pytest.approx(0.5)  # no fee, nothing counted: $0 is settled
+    assert ledger.month_to_date(NOW) == pytest.approx(0.0)
 
 
 def test_legacy_line_without_prices_trusts_only_a_nonzero_charge(ledger):
@@ -1479,3 +1480,100 @@ def test_a_legacy_line_whose_live_charge_agrees_is_confirmed_by_reconcile(ledger
     _replies(stub_api, _usage(0.014))
     _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
     assert rep.settled == 1 and ledger.month_to_date(LATER) == pytest.approx(0.014)
+
+
+# --- a run that charged nothing settles at $0 -------------------------------------------------
+def _absent(usage, status="FAILED"):
+    """A terminal read without chargedEventCounts at all (the key is missing)."""
+    body = _run_body(status, usage)
+    del body["data"]["chargedEventCounts"]
+    return body
+
+
+@pytest.mark.parametrize(
+    ("counts", "confirmed", "mtd"),
+    [
+        ({}, True, 0.0),  # charged nothing, two agreeing reads: settled at $0
+        ({"apify-actor-start": 0, "widget-result": 0}, True, 0.0),  # all-zero counts are nothing charged
+        ({}, False, 0.5),  # the reads did not agree: still at the cap
+        ({}, None, 0.5),  # a line from before `confirmed`: at the cap until reconcile confirms it
+        ({"apify-actor-start": 1}, True, 0.5),  # the start event was charged: $0 has not landed
+        ({"widget-result": 5}, True, 0.5),  # a priced event was charged: $0 has not landed
+        ({"unpriced-event": 2}, True, 0.5),  # an event the lock does not price: $0 has not landed
+        (None, True, 0.5),  # no counts recorded (absent at a charge, or unreadable): at the cap
+    ],
+)
+def test_a_run_that_charged_nothing_settles_at_zero_only_when_confirmed(ledger, counts, confirmed, mtd):
+    ledger.append(_priced("c0"))
+    ledger.append(_finished("c0", charged=0.0, counts=counts, confirmed=confirmed))
+    assert ledger.month_to_date(NOW) == pytest.approx(mtd)
+
+
+@pytest.mark.parametrize("tier", ["FLAT", "MAX"])
+def test_nothing_charged_settles_at_zero_under_every_tier(ledger, tier):
+    ledger.append(_priced("c1", price_tier=tier))
+    ledger.append(_finished("c1", charged=0.0, counts={}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.0)
+
+
+def test_nothing_charged_below_the_start_fee_stays_unsettled(ledger):
+    # a figure above $0 with no charged event is not "nothing charged": the start-fee floor still applies
+    ledger.append(_priced("c2"))
+    ledger.append(_finished("c2", charged=0.00001, counts={}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+
+
+def test_a_line_without_prices_still_needs_a_nonzero_charge(ledger):
+    ledger.append(_started("c3"))  # legacy: no prices, no lock to read
+    ledger.append(_finished("c3", charged=0.0, counts={}))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("absent", ["missing", "null"])
+def test_a_failed_run_with_no_counts_and_no_charge_settles_at_zero(
+    plan, profile, lock, harness, api, ledger, stub_api, absent
+):
+    _wire(stub_api)
+    body = _absent(0)
+    if absent == "null":
+        body["data"]["chargedEventCounts"] = None
+    _replies(stub_api, body)
+    with pytest.raises(HarnessError):
+        _go(plan, profile, lock, harness, api, ledger)
+    fin = _charge_lines(ledger)[-1]
+    assert fin["charged_usd"] == 0 and fin["charged_event_counts"] == {} and fin["confirmed"] is True
+    assert ledger.month_to_date(NOW) == pytest.approx(0.0)
+
+
+def test_absent_counts_with_a_charge_are_still_not_recorded(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api)
+    _replies(stub_api, _absent(0.02, status="SUCCEEDED"))
+    res = _go(plan, profile, lock, harness, api, ledger)
+    assert "charged_event_counts" not in _charge_lines(ledger)[-1] and res.unsettled is True
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
+
+
+def test_a_zero_run_whose_reads_disagree_stays_at_the_cap(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _wire(stub_api)
+    landed = _absent(0.00005)
+    landed["data"]["chargedEventCounts"] = {"apify-actor-start": 1}
+    _replies(stub_api, _absent(0), landed)
+    with pytest.raises(HarnessError):
+        _go(plan, profile, lock, harness, api, ledger, settle_polls=0)
+    assert _charge_lines(ledger)[-1]["confirmed"] is False
+    assert ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
+
+
+def test_reconcile_heals_a_zero_line_written_without_counts(ledger, api, stub_api):
+    # a $0 run recorded without counts stayed at its cap for good; reconcile now settles it at $0
+    ledger.append(_priced(RUN_ID, ts="2026-12-11T11:00:00Z"))
+    ledger.append(_finished(RUN_ID, status="FAILED", charged=0.0, ts="2026-12-11T11:01:00Z", counts=None))
+    assert ledger.month_to_date(NOW) == pytest.approx(0.5)
+    _replies(stub_api, _absent(0))
+    _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
+    assert (rep.checked, rep.unsettled) == (1, 0)
+    assert ledger.month_to_date(NOW) == pytest.approx(0.0)

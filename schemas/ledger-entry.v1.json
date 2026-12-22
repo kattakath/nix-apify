@@ -40,7 +40,7 @@
     "timeout_secs": { "description": "Compute runs: the timeout sent with the run.", "type": "integer", "minimum": 1 },
     "compute_unit_usd": { "description": "Compute runs: the locked $ per compute unit the run was projected with.", "type": "number", "exclusiveMinimum": 0 },
     "charged_event_counts": {
-      "description": "The run's chargedEventCounts: event name -> times charged. Absent when the run object had none or any entry was unreadable; a charge without counts, or below start fee + count x price, is unsettled.",
+      "description": "The run's chargedEventCounts: event name -> times charged. {} when the run object had none and charged exactly $0; absent when it had none beside a charge, or any entry was unreadable. A charge without counts, or below start fee + count x price, is unsettled; a $0 charge with no event counted above 0 (the start event included) is settled at $0.",
       "type": "object",
       "maxProperties": 256,
       "propertyNames": { "type": "string", "minLength": 1, "maxLength": 256 },
