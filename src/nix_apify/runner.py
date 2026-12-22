@@ -378,6 +378,8 @@ def run(
         projected = run_line_fields(lock, plan.memory_mbytes, plan.timeout_secs)
         intent_id = uuid.uuid4().hex
         tag = {} if pipeline_id is None else {"pipeline_id": pipeline_id}
+        # display only (never summed): what the month check above admitted, this cap + the reserved one
+        reserved = {"reserved_usd": plan.cap_usd + reserve_usd} if reserve_usd else {}
         ledger.append(  # write-ahead: a lost response or a crash still counts the run (R30)
             {
                 "event": "starting",
@@ -389,6 +391,7 @@ def run(
                 "build": lock.build_number,
                 "projected_usd": plan.projected_usd,
                 "cap_usd": plan.cap_usd,
+                **reserved,
                 **projected,
             }
         )

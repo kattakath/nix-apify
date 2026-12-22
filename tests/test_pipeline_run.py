@@ -334,3 +334,28 @@ def test_a_hold_field_in_neither_map_refuses_before_any_request(gated, stub_api)
         refresh_pipeline(p, {"limit": "5"}, harness, root, api, ledger, **KW)
     assert e.value.code == EXIT_USAGE and "colour" in e.value.msg
     assert stub_api.calls("POST", f"/acts/{BETA}/runs") == []
+
+
+def test_source_starting_line_records_the_reserved_sum(env, stub_api):
+    # the source run's month check admits its own cap + the enrich cap: the starting line shows that sum
+    root, harness, ledger, api, p = env
+    _wire(stub_api)
+    out = refresh_pipeline(p, {"limit": "5"}, harness, root, api, ledger, **KW)
+    starting = {e["slug"]: e for e in ledger.entries() if e["event"] == "starting"}
+    assert starting["beta"]["reserved_usd"] == pytest.approx(
+        starting["beta"]["cap_usd"] + out.plan.enrich_cap_usd
+    )
+    assert "reserved_usd" not in starting["gamma"]  # the enrich run reserves nothing beyond its cap
+    assert all("reserved_usd" not in e for e in ledger.entries() if e["event"] != "starting")
+
+
+def test_reserved_sum_is_display_only(env, stub_api):
+    # month-to-date reads cap_usd and charges, never reserved_usd: the enrich cap is not counted twice
+    root, harness, ledger, api, p = env
+    _wire(stub_api)
+    refresh_pipeline(p, {"limit": "5"}, harness, root, api, ledger, **KW)
+    mtd = ledger.month_to_date(NOW)
+    lines = ledger.path.read_text().splitlines()
+    stripped = [json.dumps({k: v for k, v in json.loads(x).items() if k != "reserved_usd"}) for x in lines]
+    ledger.path.write_text("\n".join(stripped) + "\n")
+    assert ledger.month_to_date(NOW) == pytest.approx(mtd)

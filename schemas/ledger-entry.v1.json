@@ -67,6 +67,11 @@
         "build": { "type": "string", "minLength": 1 },
         "projected_usd": { "type": "number", "minimum": 0 },
         "cap_usd": { "type": "number", "minimum": 0 },
+        "reserved_usd": {
+          "description": "A pipeline's source run only: what its monthly check admitted, its own cap_usd + the enrich run's cap. Display only: month-to-date never reads it.",
+          "type": "number",
+          "minimum": 0
+        },
         "start_fee_usd": { "$ref": "#/$defs/start_fee_usd" },
         "event_prices": { "$ref": "#/$defs/event_prices" },
         "price_tier": { "$ref": "#/$defs/price_tier" },

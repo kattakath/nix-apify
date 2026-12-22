@@ -76,6 +76,11 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Added
 
+- **`reserved_usd` on a pipeline source run's `starting` line:** the sum its monthly check admitted (its own
+  `cap_usd` plus the enrich run's cap), so the reservation shows in the ledger. It is display only:
+  month-to-date never reads it (tested). **Rollback is one-way:** the ledger validates every line on
+  read, so an older core refuses a ledger that holds this field (exit 1 naming the line).
+
 - **`[input] require_any`** in `actor-profile.v1` (optional): a list of knob names (keys of
   `[input.aliases]`). `plan`, `refresh` and `pipeline plan` refuse with exit 2, naming the knobs, unless the
   resolved input (a knob or a profile default) sets at least one of their input properties. Null, a blank
