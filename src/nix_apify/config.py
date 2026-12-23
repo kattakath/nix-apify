@@ -44,6 +44,7 @@ class Harness:
     require_any: list[str] = field(default_factory=list)  # safety-metadata hold: record fields
     require_rule: str | None = None  # the hold's rule id; set iff require_any is
     compute_unit_usd: float | None = None  # $ per compute unit, for compute-mode profiles (R-P2-1)
+    weekly_usd: float | None = None  # optional cap per ISO week (UTC); None: no weekly check
 
     def __post_init__(self) -> None:
         # the schema's dependentRequired, again for library callers that build a Harness directly
@@ -94,4 +95,5 @@ def load_harness(path: Path) -> Harness:
         compute_unit_usd=(
             float(raw["budget"]["compute_unit_usd"]) if "compute_unit_usd" in raw["budget"] else None
         ),
+        weekly_usd=float(raw["budget"]["weekly_usd"]) if "weekly_usd" in raw["budget"] else None,
     )

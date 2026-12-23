@@ -1577,3 +1577,130 @@ def test_reconcile_heals_a_zero_line_written_without_counts(ledger, api, stub_ap
     _closed, rep = _reconcile_all(ledger, api, now=lambda: LATER)
     assert (rep.checked, rep.unsettled) == (1, 0)
     assert ledger.month_to_date(NOW) == pytest.approx(0.0)
+
+
+# --- [budget] weekly_usd: an optional cap per ISO week (UTC), checked beside the monthly one ---------
+WEEK_NOW = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)  # Thursday of ISO week 2026-W53
+
+
+@pytest.fixture
+def weekly(tmp_path, example_harness, monkeypatch):
+    """The example harness with `weekly_usd = 0.25`, and the same env roots as `harness`."""
+    path = tmp_path / "harness-weekly.toml"
+    path.write_text(example_harness.read_text().replace("[budget]", "[budget]\nweekly_usd = 0.25"))
+    monkeypatch.setenv("EXAMPLE_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("EXAMPLE_STATE", str(tmp_path / "state"))
+    return load_harness(path)
+
+
+def _quarter(plan):
+    return dataclasses.replace(plan, cap_usd=0.25, projected_usd=0.2)
+
+
+def _weekly_go(plan, profile, lock, harness, api, ledger, now=WEEK_NOW, **kw):
+    return _go(plan, profile, lock, harness, api, ledger, now=lambda: now, **kw)
+
+
+def _spent(run_id, ts, charged=0.25, **kw):
+    """A $0.25-cap run started and finished at `ts`."""
+    return {**_priced(run_id), "ts": ts, "cap_usd": 0.25}, _finished(run_id, charged=charged, ts=ts, **kw)
+
+
+def test_weekly_absent_keeps_todays_behaviour(plan, profile, lock, harness, api, ledger, stub_api):
+    # no weekly_usd: a week that already holds a $0.25 run still admits a second one, as before
+    assert harness.weekly_usd is None
+    _wire(stub_api)
+    for line in _spent("w0", "2026-12-29T00:00:00Z"):
+        ledger.append(line)
+    assert ledger.week_to_date(WEEK_NOW) == pytest.approx(0.25)
+    _weekly_go(_quarter(plan), profile, lock, harness, api, ledger, fresh=True)
+    assert len(stub_api.calls("POST", POST)) == 1
+
+
+def test_weekly_second_run_same_week_refused_fresh_included(
+    plan, profile, lock, weekly, api, ledger, stub_api
+):
+    _wire(stub_api)
+    p = _quarter(plan)
+    first = _weekly_go(p, profile, lock, weekly, api, ledger)
+    assert not first.reused and len(stub_api.calls("POST", POST)) == 1
+    with pytest.raises(HarnessError) as e:
+        _weekly_go(p, profile, lock, weekly, api, ledger, fresh=True)
+    assert e.value.code == EXIT_COST and "weekly cap $0.25" in e.value.msg
+    assert len(stub_api.calls("POST", POST)) == 1  # no second start request
+
+
+def test_weekly_free_reuse_is_never_refused(plan, profile, lock, weekly, api, ledger, stub_api):
+    _wire(stub_api)
+    p = _quarter(plan)
+    _weekly_go(p, profile, lock, weekly, api, ledger)
+    again = _weekly_go(p, profile, lock, weekly, api, ledger)  # same plan, no --fresh: reuse, $0
+    assert again.reused and len(stub_api.calls("POST", POST)) == 1
+
+
+def test_weekly_refuses_a_different_plan(plan, profile, lock, weekly, api, ledger, stub_api):
+    _wire(stub_api)
+    _weekly_go(_quarter(plan), profile, lock, weekly, api, ledger)
+    other = _quarter(make_plan(profile, lock, {"query": "sprockets", "limit": "10"}, KNOBS))
+    assert other.plan_hash != plan.plan_hash
+    with pytest.raises(HarnessError) as e:
+        _weekly_go(other, profile, lock, weekly, api, ledger)
+    assert e.value.code == EXIT_COST and "weekly" in e.value.msg
+    assert len(stub_api.calls("POST", POST)) == 1
+
+
+@pytest.mark.parametrize(
+    ("spent_ts", "now", "same_week"),
+    [
+        ("2026-12-27T23:59:59Z", datetime(2026, 12, 28, 0, 0, tzinfo=UTC), False),  # Sun W52 -> Mon W53
+        ("2026-12-28T00:00:00Z", datetime(2026, 12, 28, 0, 0, 1, tzinfo=UTC), True),  # Mon W53, same week
+        ("2026-12-31T23:59:59Z", datetime(2027, 1, 1, 0, 0, tzinfo=UTC), True),  # year end inside 2026-W53
+        ("2027-01-03T23:59:59Z", datetime(2027, 1, 4, 0, 0, tzinfo=UTC), False),  # Sun 2026-W53 -> 2027-W01
+    ],
+)
+def test_weekly_boundary_is_iso_week_utc(spent_ts, now, same_week, ledger):
+    for line in _spent("w1", spent_ts):
+        ledger.append(line)
+    assert ledger.week_to_date(now) == pytest.approx(0.25 if same_week else 0.0)
+
+
+def test_weekly_admits_monday_after_a_full_sunday(plan, profile, lock, weekly, api, ledger, stub_api):
+    _wire(stub_api)
+    for line in _spent("sun", "2027-01-03T23:59:59Z"):
+        ledger.append(line)
+    monday = datetime(2027, 1, 4, 0, 0, tzinfo=UTC)
+    _weekly_go(_quarter(plan), profile, lock, weekly, api, ledger, now=monday)
+    assert len(stub_api.calls("POST", POST)) == 1
+
+
+def test_weekly_counts_a_failed_unsettled_run_at_its_cap(plan, profile, lock, weekly, api, ledger, stub_api):
+    # FAILED, $0 reported with 1 charged event: unsettled, so it counts at its $0.25 cap; the week is full
+    _wire(stub_api)
+    for line in _spent(
+        "f1", "2026-12-29T00:00:00Z", charged=0.0, status="FAILED", counts={"widget-result": 1}
+    ):
+        ledger.append(line)
+    assert ledger.week_to_date(WEEK_NOW) == pytest.approx(0.25)
+    with pytest.raises(HarnessError) as e:
+        _weekly_go(_quarter(plan), profile, lock, weekly, api, ledger)
+    assert e.value.code == EXIT_COST and "weekly" in e.value.msg
+    assert not stub_api.calls("POST", POST)
+
+
+def test_weekly_confirmed_zero_failure_admits_a_retry(plan, profile, lock, weekly, api, ledger, stub_api):
+    _wire(stub_api)
+    for line in _spent("f0", "2026-12-29T00:00:00Z", charged=0.0, status="FAILED"):  # confirmed at $0
+        ledger.append(line)
+    assert ledger.week_to_date(WEEK_NOW) == pytest.approx(0.0)
+    _weekly_go(_quarter(plan), profile, lock, weekly, api, ledger)
+    assert len(stub_api.calls("POST", POST)) == 1
+
+
+def test_weekly_check_counts_reserve_usd(plan, profile, lock, weekly, api, ledger, stub_api):
+    # $0.20 cap + $0.10 reserved > $0.25 a week, though the month has room: refused before any request
+    _wire(stub_api)
+    p = dataclasses.replace(plan, cap_usd=0.2, projected_usd=0.1)
+    with pytest.raises(HarnessError) as e:
+        _weekly_go(p, profile, lock, weekly, api, ledger, reserve_usd=0.1)
+    assert e.value.code == EXIT_COST and "weekly" in e.value.msg and "reserved" in e.value.msg
+    assert not stub_api.calls("POST", POST)

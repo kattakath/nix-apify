@@ -28,7 +28,7 @@ import jsonschema
 from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
 from nix_apify.pricing import COMPUTE, MAX, START_EVENTS
-from nix_apify.transforms import month_key
+from nix_apify.transforms import month_key, week_key
 
 RUN_ID_RE = re.compile(r"[A-Za-z0-9]{1,64}")
 TERMINAL = ("SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED")
@@ -291,6 +291,11 @@ class Ledger:
     def month_to_date(self, now: datetime) -> float:
         month = month_key(now)
         return sum(usd for ts, _slug, usd in self._costs() if ts.startswith(month))
+
+    def week_to_date(self, now: datetime) -> float:
+        """Spent/committed in `now`'s ISO week (UTC), from the same `_costs()` as the month total."""
+        week = week_key(now)
+        return sum(usd for ts, _slug, usd in self._costs() if week_key(datetime.fromisoformat(ts)) == week)
 
     def months(self) -> dict[str, float]:
         totals: dict[str, float] = {}

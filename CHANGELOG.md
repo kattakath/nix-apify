@@ -76,6 +76,13 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Added
 
+- **Optional weekly cap, `[budget] weekly_usd`** (operator-approved 2026-12-23, for a consumer that pulls
+  weekly with `--fresh`). It is counted per ISO-8601 week in UTC by `Ledger.week_to_date(now)`, from the same
+  costs as the monthly total. `run()` checks it beside the monthly cap under the same `ledger.locked()`.
+  A paid run is refused with exit 3 before any start request when the week's spent/committed total plus
+  its per-run cap and any reserved enrich cap exceeds it. That covers `--fresh` and a different plan; a free
+  reuse is never refused. Absent: behaviour is unchanged. `harness.v1` gains the optional key; a harness
+  that sets it is refused (exit 2) by an older nix-apify.
 - **`reserved_usd` on a pipeline source run's `starting` line:** the sum its monthly check admitted (its own
   `cap_usd` plus the enrich run's cap), so the reservation shows in the ledger. It is display only:
   month-to-date never reads it (tested). **Rollback is one-way:** the ledger validates every line on

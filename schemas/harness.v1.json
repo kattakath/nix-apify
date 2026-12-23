@@ -25,6 +25,11 @@
       "required": ["monthly_usd"],
       "properties": {
         "monthly_usd": { "type": "number", "exclusiveMinimum": 0 },
+        "weekly_usd": {
+          "description": "Optional cap per ISO-8601 week in UTC (Monday 00:00Z to Sunday 23:59:59Z). A paid run starts only if this week's spent/committed total plus its per-run cap (and any reserved enrich cap) fits; checked beside the monthly cap under the ledger lock, --fresh included. A free reuse is never refused. Absent: no weekly check.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
         "compute_unit_usd": {
           "description": "Your account's $ per compute unit (1 GB for 1 hour). Operator-declared here (R-P2-1); Apify's monthly usage endpoint (GET /v2/users/me/usage/monthly, ACTOR_COMPUTE_UNITS.baseUnitPriceUsd) reports it only optionally and only for a month with usage. Required by compute-mode profiles (your own Actors), recorded in their locks; a rise above a lock's value refuses its runs (exit 5).",
           "type": "number",

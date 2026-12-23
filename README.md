@@ -29,6 +29,12 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   (`accountedChargedEventCounts` covers `chargedEventCounts`, when reported); until then the run counts
   at its cap. Ledger lines written before either rule (no charged event counts, or no `confirmed`)
   count at the cap until one `ledger reconcile` in the current month confirms them.
+- **Optional weekly cap.** `harness.toml [budget] weekly_usd` applies the same rule per ISO-8601 week
+  in UTC (Monday 00:00Z to Sunday 23:59:59Z; 2027-01-01 falls in 2026-W53). The week's spent/committed
+  total plus the full per-run cap (and a pipeline's reserved enrich cap) must fit, or the run is refused
+  (exit 3) before any start request, `--fresh` and a different plan included. It is checked beside the
+  monthly cap under the same ledger lock and counts runs the same way: at the cap until settled, $0
+  once confirmed at $0. A free reuse of a finished run is never refused. Absent: no weekly check.
 - **Pay-per-event only (for other people's Actors).** Any other pricing model, or platform usage billed to the user, is refused
   (exit 4). So is an Actor the token's user owns (exit 4, `use profile add --mode compute`), checked via
   `GET /users/me` at `profile add` and before every pay-per-event run: your own Actor runs in compute mode
@@ -134,7 +140,7 @@ The `secret` tool is optional: export `APIFY_TOKEN` (or your `token_env`) yourse
 | `nix-apify profiles export [--out PATH] [--allow-dirty]` | offline | every profile and lock as one `profiles.v1` JSON document for an external interpreter (exit 2 on uncommitted changes under `actors/`, `records/`, `pipelines/` or `harness.toml`, or mixed record contracts; an invalid profile exits 2, or 4/5 as `profile validate`) |
 | `nix-apify validate <contract> -` | offline | one JSON object on stdin against `schemas/<contract>.json` (exit 2 invalid, 1 unknown contract) |
 | `nix-apify plan <slug> --in k=v` | offline | resolve input, project the worst-case cost, write a plan; a profile's optional `[input] require_any = ["query", "urls"]` (knob names) refuses (exit 2, naming them) a plan whose input sets none of them |
-| `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run and monthly caps |
+| `nix-apify run --plan-hash H` | **paid** | run a stored plan under the per-run, weekly (if set) and monthly caps |
 | `nix-apify fetch <run-id>` | read-only | download a run's dataset to `$DATA/raw/<slug>/<run-id>.jsonl`, its run context (finish time) to `<run-id>.run.json` |
 | `nix-apify normalize [--no-filter] <run-id>` | offline | map, filter and validate the raw rows into records + rejects (an optional `[filter] require_any` hold, after the filter, rejects a row with none of the listed fields); same raw + run context → same bytes; `--no-filter` skips the filter and the hold and writes to `records-unfiltered/` and `rejects-unfiltered/` (first output line `UNFILTERED`), never to `records/` |
 | `nix-apify refresh <slug>` | **paid** | plan, run, fetch and normalize in one step |
@@ -160,7 +166,7 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 0 | ok |
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
-| 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
+| 3 | cost refusal: over the per-run, the weekly or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
 | 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own; pay-per-event mode on one it owns; a token that cannot read /users/me for the owner check) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |

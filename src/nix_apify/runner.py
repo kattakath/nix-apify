@@ -363,6 +363,15 @@ def run(
                 f"monthly cap ${harness.monthly_usd:.2f} would be exceeded "
                 f"(spent/committed ${mtd:.5f} + per-run cap ${plan.cap_usd:.5f}{reserved})",
             )
+        if harness.weekly_usd is not None:  # same rule per ISO week (UTC); a free reuse returned above
+            wtd = ledger.week_to_date(now())
+            if wtd + plan.cap_usd + reserve_usd > harness.weekly_usd:
+                reserved = f" + reserved ${reserve_usd:.5f}" if reserve_usd else ""
+                raise HarnessError(
+                    EXIT_COST,
+                    f"weekly cap ${harness.weekly_usd:.2f} would be exceeded "
+                    f"(spent/committed this ISO week ${wtd:.5f} + per-run cap ${plan.cap_usd:.5f}{reserved})",
+                )
         if lock.pricing_model == COMPUTE:  # your own Actor: owner, pricing model and $/CU re-checked
             # the size sent is the only server bound: it must be bounded and fit the cap the month admitted
             compute.check_fits(

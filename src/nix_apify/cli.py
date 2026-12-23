@@ -78,7 +78,7 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
     pl.add_argument("--json", action="store_true", help="print a small JSON summary")
     r = sub.add_parser(
         "run",
-        help="run a stored plan under the per-run and monthly caps (a filter that cannot load refuses "
+        help="run a stored plan under the per-run, weekly (if set) and monthly caps (a filter that cannot load refuses "
         "even a free reuse, exit 7)",
     )
     r.add_argument("--plan-hash", required=True)

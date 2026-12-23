@@ -31,7 +31,7 @@ Do not edit. `my-actor cli spec --format md --check <this file>` fails on drift.
 | `profiles` | every profile and lock together: export them as one document |
 | `profiles export` | offline: write every profile and its lock as one profiles.v1 JSON document, validated against schemas/profiles.v1.json, for an external consumer's interpreter (deterministic; exit 2 on uncommitted changes under actors/, records/, pipelines/ or harness.toml unless --allow-dirty, mixed record contracts, an invalid profile or map line; or 4/5 as profile validate) |
 | `refresh` | plan, run, fetch and normalize in one step |
-| `run` | run a stored plan under the per-run and monthly caps (a filter that cannot load refuses even a free reuse, exit 7) |
+| `run` | run a stored plan under the per-run, weekly (if set) and monthly caps (a filter that cannot load refuses even a free reuse, exit 7) |
 | `spend` | $ per profile for a month |
 | `validate` | offline: one JSON object on stdin against schemas/<contract>.json (exit 0 valid, 2 invalid, 1 unknown contract); errors are pointers, never values |
 
@@ -42,7 +42,7 @@ Do not edit. `my-actor cli spec --format md --check <this file>` fails on drift.
 | 0 | ok |
 | 1 | failure (also: a generated file differs, `--check`) |
 | 2 | usage, config, or an invalid document (bad flag, harness, profile, lock, contract; env var unset) |
-| 3 | cost refusal: over the per-run or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
+| 3 | cost refusal: over the per-run, the weekly or the monthly cap, a cap below the Actor's minimum, or no limit to project from |
 | 4 | unsupported pricing (not pay-per-event, or platform usage billed to the user; compute mode on an Actor the token's user does not own; pay-per-event mode on one it owns; a token that cannot read /users/me for the owner check) |
 | 5 | drift: the live Actor (or the profile) differs from its lock |
 | 6 | the upstream run did not end SUCCEEDED |

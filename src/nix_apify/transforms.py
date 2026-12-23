@@ -104,6 +104,15 @@ def month_key(dt: datetime) -> str:
     return f"{dt.year:04d}-{dt.month:02d}"
 
 
+def week_key(dt: datetime) -> str:
+    """ISO-8601 week `YYYY-Www` of the moment in UTC (naive input is read as UTC): Monday 00:00Z starts a
+    week, and its year is the ISO year, so 2027-01-01 falls in 2026-W53."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    year, week, _day = dt.astimezone(UTC).isocalendar()
+    return f"{year:04d}-W{week:02d}"
+
+
 def _iso8601(v: Any) -> str:
     if isinstance(v, bool):
         raise TransformError("iso8601: bool")

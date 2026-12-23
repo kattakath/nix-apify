@@ -18,6 +18,25 @@ def test_load_harness_valid(example_harness):
     assert h.python_path == []
 
 
+def test_weekly_usd_is_optional(example_harness):
+    assert load_harness(example_harness).weekly_usd is None
+
+
+def test_weekly_usd_loads(tmp_path, example_harness):
+    p = tmp_path / "harness.toml"
+    p.write_text(example_harness.read_text().replace("[budget]", "[budget]\nweekly_usd = 0.25"))
+    assert load_harness(p).weekly_usd == 0.25
+
+
+@pytest.mark.parametrize("value", ["0", "-1.0", '"0.25"'])
+def test_weekly_usd_must_be_a_positive_number(tmp_path, example_harness, value):
+    p = tmp_path / "harness.toml"
+    p.write_text(example_harness.read_text().replace("[budget]", f"[budget]\nweekly_usd = {value}"))
+    with pytest.raises(HarnessError) as e:
+        load_harness(p)
+    assert e.value.code == EXIT_USAGE and "weekly_usd" in e.value.msg
+
+
 def test_harness_schema_rejects_unknown_key(tmp_path, example_harness):
     bad = tmp_path / "harness.toml"
     bad.write_text(example_harness.read_text() + "\n[surprise]\nx = 1\n")
@@ -28,7 +47,7 @@ def test_harness_schema_rejects_unknown_key(tmp_path, example_harness):
 
 def test_harness_rejects_unknown_key_inside_section(tmp_path, example_harness):
     bad = tmp_path / "harness.toml"
-    bad.write_text(example_harness.read_text().replace("[budget]", "[budget]\nweekly_usd = 1.0"))
+    bad.write_text(example_harness.read_text().replace("[budget]", "[budget]\ndaily_usd = 1.0"))
     with pytest.raises(HarnessError) as e:
         load_harness(bad)
     assert e.value.code == 2
