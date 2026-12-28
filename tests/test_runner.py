@@ -718,6 +718,22 @@ def test_auto_resolve_leaves_an_unclear_intent_open(
     assert len(ledger.open_intents()) == 1 and ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
 
 
+def test_auto_resolve_with_a_missing_lock_leaves_the_intent_and_reconcile_still_closes(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    ledger.append(_started("otherRun0000001", plan_hash=plan.plan_hash, ts="2026-12-11T11:00:00Z"))
+    stub_api.register("GET", "/actor-runs/otherRun0000001", _run_body("SUCCEEDED", 0.01))
+
+    def gone(slug):
+        raise HarnessError(EXIT_USAGE, f"{slug}: lock not found")
+
+    report = auto_resolve_intents(ledger, api, gone, now=lambda: NOW)
+    assert report.resolved == [] and report.left_open == [intent]
+    assert not [r for r in stub_api.requests if r.path == "/actor-runs"]  # no list call without a lock
+    assert reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None) == ["otherRun0000001"]
+
+
 def test_auto_resolve_skips_a_run_already_in_the_ledger(plan, profile, lock, harness, api, ledger, stub_api):
     intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
     ledger.append(_started(RUN_ID, plan_hash=plan.plan_hash, ts="2026-12-11T12:00:00Z"))

@@ -76,9 +76,16 @@ Start a consumer from the template, in an empty directory:
 
 ```sh
 nix flake init -t github:kattakath/nix-apify
+# edit flake.nix: fill the repoKit throws (repository name, license year and holder)
 git init && git add -A
-nix flake check          # profiles valid, docs/cli.md and AGENTS.md current
+nix run .#write-files    # LICENSE, .envrc, .editorconfig, .devcontainer, dependabot.yml, .claude/settings.json
+git add -A
+nix flake check          # profiles valid, docs/cli.md and AGENTS.md current, the repo-kit drift checks
 ```
+
+The template builds on [repo-kit](https://github.com/ismailkattakath/repo-kit)'s flake module, and
+evaluation stops on a `throw` until those three fields are set, so a placeholder LICENSE is never
+generated.
 
 Then rename `[consumer]` in `harness.toml` (the CLI's name and env vars) and regenerate the two
 generated files with `nix run .#<cli> -- cli spec --format md > docs/cli.md` and
@@ -116,8 +123,10 @@ Start an Apify Actor (Python) from the actor template, in an empty directory:
 
 ```sh
 nix flake init -t github:kattakath/nix-apify#actor
+# edit flake.nix: fill the repoKit throws; rename heartbeat-slug in .github/workflows/update-flake-lock.yml
 git init && git add -A
-nix flake check          # gen-schemas --check, push-check (pytest), profiles, docs/cli.md, AGENTS.md
+nix run .#write-files && git add -A
+nix flake check          # gen-schemas --check, push-check (pytest), profiles, docs/cli.md, AGENTS.md, repo-shape
 ```
 
 The template is Apify's `python-start` at a pinned commit (the files `templates/actor/UPSTREAM` lists,

@@ -19,6 +19,20 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Changed
 
+- **Both templates build on repo-kit's flake module** (fleet audit d3b-15, d3b-16). A fresh consumer or
+  Actor repo gets LICENSE (MIT), .envrc, .editorconfig, .devcontainer, .github/dependabot.yml and
+  .claude/settings.json from `nix run .#write-files`, each drift-checked after that.
+  - `repoKit.name` and the license year and holder are `throw`s: fill them after `nix flake init`.
+  - The actor template also ships the kit's arm-dependabot, status-labels and update-flake-lock
+    callers, and turns on the `repo-shape` check.
+  - The `templates` workflow runs init, fill, write-files and check for both templates on every
+    change (`nix/template-init-check.sh`), where that step used to be run by hand.
+- **Fix — actor template: a fetch connects to the address it checked** (fleet audit d4-014). The address
+  check and the request used to resolve the host separately, so a DNS answer that changed in between
+  could reach a private address. The request now goes to the checked address, with the host in the
+  Host header and as the TLS server name. It sends `Connection: close` and no cookies, because the
+  client keys both by address.
+
 - **Lock v2 keeps a wire-shape `editor`** (operator ruling 2026-12-21, consumer finding). The scrub now
   keeps `editor` when it is `stringList` (an array of strings) or `requestListSources` (an array of
   `{"url": ...}` objects), and still drops every other editor value. `jsonschema` ignores the keyword,

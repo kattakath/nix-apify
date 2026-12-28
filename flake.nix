@@ -208,7 +208,8 @@
                 lib.concatMap words (callFound "inherit ([^;(]+);") ++ callFound "\n *(# )?([A-Za-z]+) = "
               );
               libFns = found "nix-apify\\.lib\\.([A-Za-z]+)";
-              outputs = found "\\(tools pkgs\\)\\.([A-Za-z]+)";
+              # `(tools pkgs).X` and `inherit (tools pkgs) X;` (one name: what the templates write)
+              outputs = found "\\(tools pkgs\\)\\.([A-Za-z]+)" ++ found "inherit \\(tools pkgs\\) ([A-Za-z]+);";
               missing =
                 map (n: "lib.${n}") (builtins.filter (n: !(self.lib ? ${n})) libFns)
                 ++ map (n: "mkConsumer argument ${n}") (

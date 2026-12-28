@@ -74,17 +74,24 @@ async def check_target(url: str, resolver: Resolver) -> str:
 def pinned_request(client: httpx2.AsyncClient, url: str, address: str) -> httpx2.Request:
     """A GET of `url` sent to the checked `address`: the URL's host becomes the address, while the Host
     header and the TLS server name (SNI, and the certificate's hostname check: httpcore2 passes
-    `sni_hostname` to the TLS handshake as `server_hostname`) stay the URL's own host."""
+    `sni_hostname` to the TLS handshake as `server_hostname`) stay the URL's own host.
+
+    The client now sees only the address, so two things keyed by host are switched off:
+    - `Connection: close`: httpcore2's pool reuses a connection by origin alone (scheme, host, port), so
+      a kept-alive connection verified for one name would serve another name on the same address;
+    - cookies: the jar would file them under the address (shared by every site on it), so it is emptied
+      before each request and none is sent. A site that needs a cookie across redirects is not supported."""
     parsed = httpx2.URL(url)
     extensions = {}
     try:
         ipaddress.ip_address(parsed.host)
     except ValueError:
         extensions["sni_hostname"] = parsed.host
+    client.cookies.clear()
     return client.build_request(
         "GET",
         parsed.copy_with(host=address),
-        headers={"Host": parsed.netloc.decode("ascii")},
+        headers={"Host": parsed.netloc.decode("ascii"), "Connection": "close"},
         extensions=extensions,
     )
 

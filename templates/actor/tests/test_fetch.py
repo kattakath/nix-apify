@@ -57,6 +57,21 @@ def test_the_request_connects_to_the_checked_address_not_a_second_lookup():
     assert sent == [(PUBLIC, "example.invalid:8443", "example.invalid")]
 
 
+def test_a_pinned_request_never_reuses_a_connection_or_carries_a_cookie():
+    sent = []
+
+    def handler(request):
+        sent.append((request.headers.get("connection"), request.headers.get("cookie")))
+        if request.url.path == "/start":
+            headers = {"location": "https://other.example.invalid/end", "set-cookie": "s=1; Path=/"}
+            return httpx2.Response(302, headers=headers)
+        return httpx2.Response(200, headers=HTML, content=b"<p>end</p>")
+
+    page, _ = run(handler)  # both names resolve to the same PUBLIC address
+    assert page.text == "<p>end</p>"
+    assert sent == [("close", None), ("close", None)]
+
+
 def test_an_ip_literal_url_is_sent_without_a_server_name():
     sent = []
 

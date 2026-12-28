@@ -661,9 +661,14 @@ def auto_resolve_intents(
     money between runs, an open intent only over-counts."""
     known = set(ledger.runs())
     matches: dict[str, list[str]] = {}
+    unreadable: list[str] = []
     for start in ledger.open_intents():
         began = _parse_ts(start["ts"])
-        actor_id = lock_for(start["slug"]).actor_id
+        try:
+            actor_id = lock_for(start["slug"]).actor_id
+        except (HarnessError, OSError):  # the profile or its lock is gone: leave it to `ledger resolve`
+            unreadable.append(start["intent_id"])
+            continue
         matches[start["intent_id"]] = [
             str(r.get("id"))
             for r in api.iter_runs_started(ts(began - RESOLVE_SKEW), ts(began + RESOLVE_SKEW))
@@ -678,7 +683,7 @@ def auto_resolve_intents(
         for run_id in set(found):
             claims[run_id] = claims.get(run_id, 0) + 1
     resolved: list[tuple[str, str]] = []
-    left_open: list[str] = []
+    left_open: list[str] = list(unreadable)
     for intent_id, found in matches.items():
         if len(found) == 1 and claims[found[0]] == 1:
             try:
