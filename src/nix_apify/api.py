@@ -174,6 +174,32 @@ class ApifyApi:
             if isinstance(total, int) and offset >= total:
                 return
 
+    def iter_runs_started(
+        self, started_after: str, started_before: str, page_size: int = 1000
+    ) -> Iterator[dict[str, Any]]:
+        """The token user's runs that started in [started_after, started_before], both inclusive
+        (`GET /actor-runs?startedAfter=&startedBefore=`, docs.apify.com/api/v2/actor-runs-get; ISO 8601 UTC)."""
+        offset = 0
+        while True:
+            data = self._data(
+                "GET",
+                "/actor-runs",
+                query={
+                    "startedAfter": started_after,
+                    "startedBefore": started_before,
+                    "offset": str(offset),
+                    "limit": str(page_size),
+                },
+            )
+            items = data.get("items")
+            if not isinstance(items, list) or not items:
+                return
+            yield from (i for i in items if isinstance(i, dict))
+            offset += len(items)
+            total = data.get("total")
+            if isinstance(total, int) and offset >= total:
+                return
+
     def me(self) -> dict[str, Any]:
         """The token's user (`GET /users/me`): its `id` is matched against an Actor's `userId`. Read once per
         client, so once per process for the CLI (one client per command); kept in memory only, never on

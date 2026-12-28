@@ -5,6 +5,18 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`ledger reconcile` auto-resolves an unambiguous open intent** (operator ruling 2026-12-28, fleet
+  audit d4-035). Before closing runs, it lists the account's runs that started within 5 minutes of each
+  open intent (`GET /actor-runs?startedAfter=&startedBefore=`).
+  - A candidate has the lock's `actId`, the intent's build, `meta.origin` `API`, and is not already in
+    the ledger.
+  - An intent resolves only with exactly one candidate that no other open intent also claims. It goes
+    through the same path as `ledger resolve --run-id`, which re-reads the run and re-checks it belongs.
+  - Anything else stays open and counted at its cap, for `ledger resolve` by hand: a wrong match would
+    move money between runs, while an open intent only over-counts.
+
 ### Changed
 
 - **Lock v2 keeps a wire-shape `editor`** (operator ruling 2026-12-21, consumer finding). The scrub now

@@ -16,7 +16,7 @@ Do not edit. `widgets cli spec --format md --check <this file>` fails on drift.
 | `cli` | this CLI described: the command and flag tree (offline) |
 | `cli spec` | every command, argument and exit code; md renders docs/cli.md |
 | `fetch` | download a run's dataset to $DATA/raw/<slug>/<run-id>.jsonl, and its run context (finishedAt, read by normalize) to <run-id>.run.json |
-| `ledger` | per-month totals and open runs; `reconcile` closes finished open runs and re-reads this month's closed runs, recording a changed or newly confirmed charge (an unsettled one counts at its cap) |
+| `ledger` | per-month totals and open runs; `reconcile` first resolves each open intent that exactly one API-started run of its Actor and build (started within 5 min of it) matches, then closes finished open runs and re-reads this month's closed runs, recording a changed or newly confirmed charge (an unsettled one counts at its cap) |
 | `normalize` | map, filter and validate a run's raw rows (offline; the run's fetched context, never the clock) |
 | `pipeline` | pipelines/<name>.toml: a source profile's urls feed an enrich profile; the two record sets merge on a shared field into $DATA/records/<record>/<name>/ |
 | `pipeline plan` | plan both runs (offline): the source plan, and the enrich run at its worst case (N urls, N = the source's limit); each must fit its own cap (exit 3) |

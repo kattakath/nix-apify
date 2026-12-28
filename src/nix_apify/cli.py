@@ -32,6 +32,7 @@ from nix_apify.profile_add import add as profile_add
 from nix_apify.profile_add import check as profile_check
 from nix_apify.profile_add import repin as profile_repin
 from nix_apify.runner import (
+    auto_resolve_intents,
     fetch,
     reconcile,
     refresh,
@@ -125,9 +126,10 @@ def build_parser(prog: str = DEFAULT_PROG) -> argparse.ArgumentParser:
         cmd.add_argument("--json", action="store_true")
     lg = sub.add_parser(
         "ledger",
-        help="per-month totals and open runs; `reconcile` closes finished open runs and re-reads this "
-        "month's closed runs, recording a changed or newly confirmed charge (an unsettled one counts at "
-        "its cap)",
+        help="per-month totals and open runs; `reconcile` first resolves each open intent that exactly one "
+        "API-started run of its Actor and build (started within 5 min of it) matches, then closes finished "
+        "open runs and re-reads this month's closed runs, recording a changed or newly confirmed charge (an "
+        "unsettled one counts at its cap)",
     )
     lg.add_argument("action", nargs="?", choices=["reconcile", "resolve"])
     lg.add_argument("intent_id", nargs="?", help="with `resolve`: the open intent to resolve")
@@ -410,8 +412,17 @@ def cmd_ledger(args: argparse.Namespace) -> int:
             lock_for=lambda slug: load_lock(actors / f"{_slug(slug)}.lock.json"),
         )
     report = None
+    auto = None
     if args.action == "reconcile":
         api = _api(harness)
+        actors = args.harness.parent / "actors"
+        # first: an intent with exactly one matching run becomes that run, which reconcile then closes
+        auto = auto_resolve_intents(
+            ledger,
+            api,
+            lambda slug: load_lock(actors / f"{_slug(slug)}.lock.json"),
+            now=utc_now,
+        )
         closed = reconcile(ledger, api, now=utc_now)
         report = settle_month(ledger, api, now=utc_now)
     months = {m: round(v, 5) for m, v in sorted(ledger.months().items())}
@@ -426,6 +437,9 @@ def cmd_ledger(args: argparse.Namespace) -> int:
     }
     lines = [f"{m}: ${v:.5f}" for m, v in months.items()] + [f"open runs: {open_runs}"]
     lines += [f"open intent (outcome unknown): {i}" for i in intents[:10]]
+    if auto is not None:
+        summary["auto_resolved"] = len(auto.resolved)
+        lines += [f"auto-resolved intent {i} -> run {r}" for i, r in auto.resolved[:10]]
     if report is not None:
         summary.update(
             closed=len(closed), checked=report.checked, settled=report.settled, unsettled=report.unsettled

@@ -23,6 +23,7 @@ from nix_apify.ledger import Ledger
 from nix_apify.plan import make_plan
 from nix_apify.profile import load_lock, load_profile
 from nix_apify.runner import (
+    auto_resolve_intents,
     check_live_prices,
     fetch,
     reconcile,
@@ -653,6 +654,98 @@ def test_resolve_accepts_skewed_earlier_start(plan, profile, lock, harness, api,
     intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
     _resolve_with(stub_api, api, ledger, lock, intent, startedAt="2026-12-11T11:55:30.000Z")
     assert not ledger.open_intents() and len(ledger.open_runs()) == 1
+
+
+def _listed(stub_api, *runs):
+    items = [
+        {
+            "id": RUN_ID,
+            "actId": "AbCdEfGh12345678",
+            "buildNumber": "1.2.3",
+            "startedAt": "2026-12-11T12:00:01.000Z",
+            "meta": {"origin": "API"},
+            **r,
+        }
+        for r in runs
+    ]
+    n = len(items)
+    stub_api.register(
+        "GET", "/actor-runs", {"data": {"total": n, "offset": 0, "limit": 1000, "count": n, "items": items}}
+    )
+
+
+def _auto(api, ledger, lock):
+    return auto_resolve_intents(ledger, api, lambda slug: lock, now=lambda: NOW)
+
+
+def test_auto_resolve_one_match_then_reconcile_closes_with_actual(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    _listed(stub_api, {})
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.03))
+    report = _auto(api, ledger, lock)
+    assert report.resolved == [(intent, RUN_ID)] and report.left_open == []
+    assert not ledger.open_intents() and len(ledger.open_runs()) == 1
+    assert reconcile(ledger, api, now=lambda: NOW, sleep=lambda s: None) == [RUN_ID]
+    assert ledger.month_to_date(NOW) == pytest.approx(0.03)
+    listed = [r for r in stub_api.requests if r.path == "/actor-runs"]
+    starting_ts = _intents(ledger)[0]["ts"]
+    assert starting_ts.startswith("2026-12-11T12:00")
+    assert listed[0].query["startedAfter"].startswith("2026-12-11T11:55")
+    assert listed[0].query["startedBefore"].startswith("2026-12-11T12:05")
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        (),  # no run: the start never reached Apify, or is not listed yet
+        ({}, {"id": "wdgRun000000002"}),  # two candidates
+        ({"meta": {"origin": "WEB"}},),  # started from the console, not by this harness
+        ({"meta": {}},),
+        ({"buildNumber": "9.9.9"},),
+        ({"actId": "OtherActor9999999"},),
+    ],
+)
+def test_auto_resolve_leaves_an_unclear_intent_open(
+    runs, plan, profile, lock, harness, api, ledger, stub_api
+):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    _listed(stub_api, *runs)
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", _run_body("SUCCEEDED", 0.03))
+    report = _auto(api, ledger, lock)
+    assert report.resolved == [] and report.left_open == [intent]
+    assert len(ledger.open_intents()) == 1 and ledger.month_to_date(NOW) == pytest.approx(plan.cap_usd)
+
+
+def test_auto_resolve_skips_a_run_already_in_the_ledger(plan, profile, lock, harness, api, ledger, stub_api):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    ledger.append(_started(RUN_ID, plan_hash=plan.plan_hash, ts="2026-12-11T12:00:00Z"))
+    _listed(stub_api, {})
+    assert _auto(api, ledger, lock).left_open == [intent]
+
+
+def test_auto_resolve_one_run_claimed_by_two_intents_resolves_neither(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    first, second = (i["intent_id"] for i in ledger.open_intents())
+    _listed(stub_api, {})
+    report = _auto(api, ledger, lock)
+    assert report.resolved == [] and sorted(report.left_open) == sorted([first, second])
+    assert len(ledger.open_intents()) == 2
+
+
+def test_auto_resolve_rereads_the_run_and_keeps_a_mismatch_open(
+    plan, profile, lock, harness, api, ledger, stub_api
+):
+    intent = _open_intent(plan, profile, lock, harness, api, ledger, stub_api)
+    _listed(stub_api, {})
+    body = _run_body("SUCCEEDED", 0.03)
+    body["data"]["actId"] = "OtherActor9999999"  # the list said one thing, the run read says another
+    stub_api.register("GET", f"/actor-runs/{RUN_ID}", body)
+    assert _auto(api, ledger, lock).left_open == [intent] and len(ledger.open_intents()) == 1
 
 
 def test_resolve_cli_run_id_mismatch_exit_2(

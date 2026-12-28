@@ -297,7 +297,8 @@ def _settled(
 def _unknown(intent_id: str, why: str) -> HarnessError:
     return HarnessError(
         EXIT_FAILURE,
-        f"{why}: outcome unknown, check the Apify console; intent {intent_id} stays counted "
+        f"{why}: outcome unknown; `ledger reconcile` resolves it when exactly one run matches, else check "
+        f"the Apify console; intent {intent_id} stays counted "
         f"until `ledger resolve {intent_id} --run-id R` or `--no-run`",
     )
 
@@ -634,6 +635,63 @@ def resolve_intent(
                 **{k: start[k] for k in (*PRICE_FIELDS, *COMPUTE_FIELDS, "pipeline_id") if k in start},
             }
         )
+
+
+@dataclass(frozen=True)
+class AutoResolveReport:
+    resolved: list[tuple[str, str]]  # (intent id, run id)
+    left_open: list[str]  # intents with no match, more than one, or a run another intent also matches
+
+
+def auto_resolve_intents(
+    ledger: Ledger,
+    api: ApifyApi,
+    lock_for: Callable[[str], Lock],
+    *,
+    now: Callable[[], datetime] = utc_now,
+) -> AutoResolveReport:
+    """Resolve each open intent whose run is unambiguous (operator ruling 2026-12-28, fleet audit d4-035).
+
+    A candidate is a run of the token's user that started within RESOLVE_SKEW of the intent line (the
+    start request follows that line at once, and is never retried), of the lock's actId and the intent's
+    build, started through the API (`meta.origin` API, as `start_run` does), and not already in the
+    ledger. An intent resolves only when it has exactly ONE candidate and no other open intent claims
+    that run; it then goes through `resolve_intent`, which re-reads the run and re-checks it belongs.
+    Anything else stays open, counted at its cap, for `ledger resolve` by hand: a wrong match would move
+    money between runs, an open intent only over-counts."""
+    known = set(ledger.runs())
+    matches: dict[str, list[str]] = {}
+    for start in ledger.open_intents():
+        began = _parse_ts(start["ts"])
+        actor_id = lock_for(start["slug"]).actor_id
+        matches[start["intent_id"]] = [
+            str(r.get("id"))
+            for r in api.iter_runs_started(ts(began - RESOLVE_SKEW), ts(began + RESOLVE_SKEW))
+            if r.get("actId") == actor_id
+            and r.get("buildNumber") == start["build"]
+            and isinstance(r.get("meta"), dict)
+            and r["meta"].get("origin") == "API"
+            and r.get("id") not in known
+        ]
+    claims: dict[str, int] = {}
+    for found in matches.values():
+        for run_id in set(found):
+            claims[run_id] = claims.get(run_id, 0) + 1
+    resolved: list[tuple[str, str]] = []
+    left_open: list[str] = []
+    for intent_id, found in matches.items():
+        if len(found) == 1 and claims[found[0]] == 1:
+            try:
+                resolve_intent(ledger, api, intent_id, run_id=found[0], lock_for=lock_for, now=now)
+            except HarnessError as err:
+                if err.code != EXIT_USAGE:  # auth, 5xx, network: the operator must see it
+                    raise
+                left_open.append(intent_id)  # the re-read run did not belong after all
+                continue
+            resolved.append((intent_id, found[0]))
+        else:
+            left_open.append(intent_id)
+    return AutoResolveReport(resolved, left_open)
 
 
 # --- fetch -----------------------------------------------------------------------------------
