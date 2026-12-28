@@ -15,7 +15,7 @@
 #
 # On the fleet's shared repo shape (github:ismailkattakath/repo-kit, a flake-parts module): the kit owns the
 # dev shell (one devPackages list, read by `toolchain-complete` too), treefmt and the generated files; this
-# file keeps the project's own outputs. checks.no-consumer-names is scrape-harness's lib.namesGate (one source).
+# file keeps the project's own outputs. checks.no-consumer-names is the kit's (repoKit.namesGate, lib.namesGate).
 {
   description = "nix-apify: run pay-per-event Apify Actors from TOML profiles under hard $ caps";
 
@@ -24,12 +24,6 @@
     repo-kit.url = "github:ismailkattakath/repo-kit";
     nixpkgs.follows = "repo-kit/nixpkgs";
     flake-parts.follows = "repo-kit/flake-parts";
-    # The no-consumer-names gate is ONE source: scrape-harness `lib.namesGate`. Pinned by rev; its
-    # repo-kit follows ours, so the fleet shares one kit (its nixpkgs and flake-parts already follow the kit's).
-    scrape-harness = {
-      url = "github:ismailkattakath/scrape-harness/c34d641dcbae143090c3773c45123d80285cc812";
-      inputs.repo-kit.follows = "repo-kit";
-    };
     # Apify's official Python template, vendored into templates/actor/ (the files UPSTREAM lists) and held
     # byte-equal to this pin by checks.actor-template-upstream-drift. Pinned 2026-12-11: the default
     # branch's HEAD a54e608 (commit date 2026-12-11). Third-party pin: a bump is a reviewed PR that
@@ -85,10 +79,10 @@
           ];
           # `actor push-check` reads the adult-vocabulary denylist from NIX_APIFY_ADULT_VOCAB and shells out to
           # git; `actor push` runs `apify` (and `secret`, from the host PATH). One source for the denylist:
-          # scrape-harness `lib.adultVocab`, the same value its names gate greps with.
+          # repo-kit `lib.adultVocab`, the same value its names gate (checks.no-consumer-names) greps with.
           preFixup = ''
             makeWrapperArgs+=(
-              --set NIX_APIFY_ADULT_VOCAB ${lib.escapeShellArg inputs.scrape-harness.lib.adultVocab}
+              --set NIX_APIFY_ADULT_VOCAB ${lib.escapeShellArg repo-kit.lib.adultVocab}
               --prefix PATH : ${
                 lib.makeBinPath [
                   pkgs.git
@@ -122,6 +116,8 @@
       # (see nix/consumer.nix). Returns { apps, packages, checks } for a consumer flake to merge.
       mkConsumer = import ./nix/consumer.nix {
         inherit lib;
+        kit = repo-kit.lib; # secretExec, cliSpecDrift: one home in repo-kit
+
         cliFor = packageWith;
       };
     in
@@ -145,6 +141,11 @@
         # The repo-shape check: CLAUDE.md, the attribution block, LICENSE, the shared CI jobs and
         # kattakath/.github pins no more than one release behind (repo-kit modules/shape.nix).
         shape.enable = true;
+        # checks.no-consumer-names (repo-kit lib.namesGate over `self`): GOES RED WHEN the tracked tree carries
+        # adult-domain vocabulary (file:line only, never the line). privateNames stays null on purpose: this
+        # public repo carries no private name, not even split fragments (ci-land's literal gate holds those);
+        # the gate's built-in planted-word proof still runs on every build.
+        namesGate.enable = true;
       };
 
       flake = {
@@ -247,7 +248,7 @@
             ];
             shellHook = ''
               export PRJ_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-              export NIX_APIFY_ADULT_VOCAB=${lib.escapeShellArg inputs.scrape-harness.lib.adultVocab}
+              export NIX_APIFY_ADULT_VOCAB=${lib.escapeShellArg repo-kit.lib.adultVocab}
               export PYTHONPATH="$PRJ_ROOT/src''${PYTHONPATH:+:$PYTHONPATH}"
             '';
           };
@@ -277,27 +278,13 @@
               gitleaks dir --no-banner --redact --exit-code 1 ${self} && touch "$out"
             '';
 
-            # GOES RED WHEN: the tracked tree carries adult-domain vocabulary (file:line only, never the line).
-            # privateNames = null is deliberate: this public repo carries no private name, not even split fragments;
-            # the gate's built-in planted-word proof still runs on every build.
-            no-consumer-names = inputs.scrape-harness.lib.namesGate {
-              inherit pkgs;
-              src = self;
-              privateNames = null;
-            };
-
             # GOES RED WHEN: docs/cli.md differs from the built CLI's `cli spec --format md` (rendered from a
             # cwd with no harness.toml, so named nix-apify), or a drifted copy passes --check.
-            cli-spec-drift = pkgs.runCommandLocal "cli-spec-drift" { } ''
-              export HOME="$TMPDIR"; cd "$TMPDIR"
-              ${cli} cli spec --format md --check ${./docs/cli.md} \
-                || { echo "cli-spec-drift: regenerate it: \`nix-apify cli spec --format md > docs/cli.md\`" >&2; exit 1; }
-              { cat ${./docs/cli.md}; echo drift; } > mutated
-              if ${cli} cli spec --format md --check mutated >/dev/null 2>&1; then
-                echo "cli-spec-drift: a drifted copy passed --check" >&2; exit 1
-              fi
-              touch "$out"
-            '';
+            cli-spec-drift = repo-kit.lib.cliSpecDrift {
+              inherit pkgs cli;
+              doc = ./docs/cli.md;
+              regenerate = "nix-apify cli spec --format md > docs/cli.md";
+            };
 
             # GOES RED WHEN: README.md lacks a row of the generated exit-code table (verbatim), a leaf
             # command of the generated command table, or a transform name of transforms.py (TRANSFORMS,
@@ -453,7 +440,7 @@
                     echo "actor-template-upstream-drift: $1 passed" >&2; exit 1
                   fi
                 }
-                vendored="$(grep -v -e '^#' -e '^[+-]' -e '^$' ${./templates/actor}/UPSTREAM | head -n 1)"
+                vendored="$(head -n 1 <<<"$(grep -v -e '^#' -e '^[+-]' -e '^$' ${./templates/actor}/UPSTREAM)")"
                 red "a hand-edited $vendored" "echo '# edited by hand' >> '$vendored'"
                 red "a .gitignore not starting with upstream's bytes" \
                   "{ printf x; cat .gitignore; } > g && mv g .gitignore"

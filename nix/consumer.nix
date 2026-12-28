@@ -8,6 +8,7 @@
 #                  `actor = true` also `actor`: gen-schemas --check + push-check (an Actor repo, templates.actor)
 {
   lib,
+  kit, # repo-kit's lib: secretExec (refresh's Keychain step) and cliSpecDrift (checks.cli-spec-drift)
   cliFor, # pkgs -> (ps -> [ python package ]) -> the nix-apify package (bin/nix-apify)
 }:
 {
@@ -83,27 +84,17 @@ let
   refreshApp = pkgs.writeShellApplication {
     name = "${cli}-refresh";
     inherit runtimeInputs;
-    text = rootResolver + ''
-      say() { echo "${cli} refresh (nix run .#refresh): $*" >&2; }
-      declare -A items=(${
-        lib.concatStrings (lib.mapAttrsToList (n: v: "[${n}]=${lib.escapeShellArg v} ") secretItems)
-      })
-      names=(${lib.escapeShellArgs secretNames})
-      pairs=()
-      for name in "''${names[@]}"; do
-        [ -n "''${!name:-}" ] && continue
-        over="''${name}_ITEM"
-        item="''${!over:-''${items[$name]:-}}"
-        [ -n "$item" ] || { say "$name is needed and has no Keychain item: set $over, or pass secretItems.$name to mkConsumer"; exit 2; }
-        pairs+=("$name=$item")
-      done
-      run=("${exe}")
-      if [ "''${#pairs[@]}" -gt 0 ]; then
-        command -v secret >/dev/null || { say "\`secret\` is not on PATH, so ''${pairs[*]%%=*} cannot be read"; exit 2; }
-        run=(secret exec "''${pairs[@]}" -- "${exe}")
-      fi
-      exec "''${run[@]}" --harness "$root/harness.toml" refresh "$@"
-    '';
+    text =
+      rootResolver
+      + kit.secretExec {
+        inherit secretItems;
+        hint = "mkConsumer";
+      }
+      + ''
+        say() { echo "${cli} refresh (nix run .#refresh): $*" >&2; }
+        secret_exec_run ${lib.escapeShellArg exe} ${lib.escapeShellArgs secretNames}
+        exec "''${run[@]}" --harness "$root/harness.toml" refresh "$@"
+      '';
   };
 
   # Every check runs the built CLI against the consumer tree in the store, offline, with no token and
@@ -158,15 +149,12 @@ in
 
     # GOES RED WHEN: docs/cli.md differs from the built CLI's `cli spec --format md` (renamed to the
     # consumer's cli), or a drifted copy passes --check.
-    cli-spec-drift = check "cli-spec-drift" ''
-      [ -f ${root}/docs/cli.md ] || fail "no docs/cli.md: \`${cli} cli spec --format md > docs/cli.md\`"
-      ${exe} --harness "$h" cli spec --format md --check ${root}/docs/cli.md \
-        || fail "regenerate it: \`${cli} cli spec --format md > docs/cli.md\`"
-      { cat ${root}/docs/cli.md; echo drift; } > mutated
-      if ${exe} --harness "$h" cli spec --format md --check mutated >/dev/null 2>&1; then
-        fail "a drifted copy passed --check"
-      fi
-    '';
+    cli-spec-drift = kit.cliSpecDrift {
+      inherit pkgs;
+      cli = "${exe} --harness ${root}/harness.toml";
+      doc = "${root}/docs/cli.md";
+      regenerate = "${cli} cli spec --format md > docs/cli.md";
+    };
 
     # GOES RED WHEN: AGENTS.md differs from `claude-md`'s render of CLAUDE.md + the profile list, or a
     # copy whose CLAUDE.md changed does not drift (exit 1).

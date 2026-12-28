@@ -19,6 +19,12 @@ All notable changes to nix-apify are recorded here. The format follows
 
 ### Changed
 
+- **repo-kit v1.1.0: the shared lib functions come from the kit** (fleet audit d3b-13, d3b-14, d3b-04).
+  - `checks.no-consumer-names` is now `repoKit.namesGate`, and the push-check denylist is
+    `repo-kit.lib.adultVocab`, both moved byte-for-byte from scrape-harness. The scrape-harness input
+    is gone, and its transitive lock nodes with it.
+  - `apps.refresh`'s Keychain step is `repo-kit.lib.secretExec`, with the same messages and exit codes.
+    Both `cli-spec-drift` checks (core and `mkConsumer`) are `repo-kit.lib.cliSpecDrift`.
 - **Both templates build on repo-kit's flake module** (fleet audit d3b-15, d3b-16). A fresh consumer or
   Actor repo gets LICENSE (MIT), .envrc, .editorconfig, .devcontainer, .github/dependabot.yml and
   .claude/settings.json from `nix run .#write-files`, each drift-checked after that.

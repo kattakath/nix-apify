@@ -178,7 +178,7 @@ def gen_schemas(root: Path, check: bool) -> list[Path]:
 
 # ---- push-check / push ------------------------------------------------------------------------------
 
-VOCAB_ENV = "NIX_APIFY_ADULT_VOCAB"  # the flake wrapper exports scrape-harness lib.adultVocab here
+VOCAB_ENV = "NIX_APIFY_ADULT_VOCAB"  # the flake wrapper exports repo-kit lib.adultVocab here
 # The interpreter the Actor's tests run with (default `python` from PATH). The CLI's own Python wrapper puts
 # its bare interpreter first on PATH, so mkConsumer (actor = true) names the Actor's test Python here.
 TEST_PYTHON_ENV = "NIX_APIFY_TEST_PYTHON"

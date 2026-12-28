@@ -35,7 +35,7 @@ default.
 | Rule | How it is enforced |
 |---|---|
 | Store publishing is allowed only for **generic** Actors, and only behind `actor publish-check`. | The manifest must declare `generic = true` and `target_sites = []`; the check also needs the README sections, `[publish] intent = "store"`, and every charged event priced. |
-| Adult-domain Actors are **never publishable**. | scrape-harness `lib.adultVocab`, scanned over the tracked tree by `actor push-check`. |
+| Adult-domain Actors are **never publishable**. | repo-kit `lib.adultVocab` (moved from scrape-harness 2026-12-28), scanned over the tracked tree by `actor push-check`. |
 | Actors that extract per-site personal data are **never publishable**. | The personal-data field-name denylist on the record contract and the input schema, plus the `generic` / `target_sites` attestation. |
 | Cloud test runs of the operator's **own** Actors are compute-capped and ledgered. | They reuse the capped `run` path: memory and timeout are sent on every run, and a run counts at `max(cap, charge)` until settled. Third-party Actors stay PPE-only. |
 | A revenue Actor still justifies itself. | Each one passes its own Store go/no-go; this record authorizes the path, not any listing. |
