@@ -1,0 +1,39 @@
+name: update-flake-lock
+
+# Thin caller of the shared kattakath/.github update-flake-lock workflow: a weekly
+# `nix flake update` as a bump PR that its `land` step arms. Dependabot has no Nix ecosystem,
+# so without this flake.lock moves only by hand. The logic, and why it needs the CI App token
+# rather than GITHUB_TOKEN, lives in the reusable.
+#
+# A user-owned repo does not inherit the kattakath org's CI_BOT_CLIENT_ID /
+# CI_BOT_APP_PRIVATE_KEY: set both on the repo. Until the variable is set the job is skipped
+# rather than red every week.
+on:
+  schedule:
+    - cron: "23 4 * * 1" # off the hour: GitHub delays and drops runs at :00
+  workflow_dispatch:
+
+concurrency:
+  group: update-flake-lock
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lockfile:
+    if: ${{ vars.CI_BOT_CLIENT_ID != '' }}
+    uses: kattakath/.github/.github/workflows/update-flake-lock.yml@840fc2eb3b0fd704ce0ed50a8ff8a7643dafff3a # v1.2.3
+    with:
+      client-id: ${{ vars.CI_BOT_CLIENT_ID }}
+      # inputs-exclude: "some-input" # root inputs held back (bumped by hand)
+      # Dead man's switch (healthchecks.io; nix-config's fleet.heartbeats registry), so a
+      # weekly bump that silently stops is noticed. The slug is <repo>-update-flake-lock, the
+      # convention nix-config's own caller uses; `init` writes it (a schedule event carries no
+      # payload, so github.event.repository is empty here). A scheduled run pings it only while
+      # the HC_PING_KEY secret is set; without it the reusable skips the ping with a notice.
+      # Register the slug before setting the key: the ping is `curl -f`, so an unknown slug fails.
+      heartbeat-slug: "my-actor-update-flake-lock"
+    secrets:
+      app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+      hc-ping-key: ${{ secrets.HC_PING_KEY }}

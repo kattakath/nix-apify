@@ -1,12 +1,15 @@
 name: arm-dependabot
 
-# Thin caller. Why Dependabot PRs are armed from a schedule: kattakath/.github's
-# arm-dependabot.yml header.
-
+# Thin caller of the shared kattakath/.github arm-dependabot workflow: arms auto-merge on open
+# Dependabot PRs from a schedule. A Dependabot-triggered run gets only Dependabot secrets, so
+# the CI App key is unreachable there; a scheduled run keeps Actions secrets.
+#
+# A user-owned repo does not inherit the kattakath org's CI_BOT_CLIENT_ID /
+# CI_BOT_APP_PRIVATE_KEY: set both on the repo. Until the variable is set the job is skipped
+# rather than red every six hours.
 on:
   schedule:
-    # Off the hour: GitHub delays and drops scheduled runs at peak. Dispatch to arm at once.
-    - cron: "41 */6 * * *"
+    - cron: "41 */6 * * *" # off the hour: GitHub delays and drops runs at peak
   workflow_dispatch:
 
 concurrency:
@@ -19,7 +22,8 @@ permissions:
 
 jobs:
   arm:
-    uses: kattakath/.github/.github/workflows/arm-dependabot.yml@c3ee8525c92805251696f4c38c774cc3fc73054e # v1.2.1
+    if: ${{ vars.CI_BOT_CLIENT_ID != '' }}
+    uses: kattakath/.github/.github/workflows/arm-dependabot.yml@840fc2eb3b0fd704ce0ed50a8ff8a7643dafff3a # v1.2.3
     with:
       client-id: ${{ vars.CI_BOT_CLIENT_ID }}
     secrets:

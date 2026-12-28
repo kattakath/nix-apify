@@ -5,7 +5,11 @@ after editing either, run `my-actor claude-md` and commit both (`nix flake check
 
 ## First steps after `nix flake init`
 
-1. `git init && git add -A`, then `nix flake check`; `git add flake.lock` (push-check refuses untracked files).
+1. Fill the `throw`s in `flake.nix` (`repoKit.name`, the license year and holder), then `git init && git add -A`,
+   `nix run .#write-files` (LICENSE, .envrc, .editorconfig, .devcontainer, .github/dependabot.yml,
+   .claude/settings.json) and `git add -A`; rename the `heartbeat-slug` in
+   `.github/workflows/update-flake-lock.yml`. Then `nix flake check`; `git add flake.lock` (push-check
+   refuses untracked files).
 2. Set `name`, `title`, `description` and `version` in `.actor/actor.json` (still Apify's `python-start`
    values) before any push: the name there is the Actor's name on Apify.
 3. Rename `[consumer]` in `harness.toml`, then regenerate `docs/cli.md`

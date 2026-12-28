@@ -39,10 +39,10 @@ jobs:
     timeout-minutes: 2
     steps:
       # Fails when a commit in this event's range carries AI attribution (repo-kit's no-ai-trailer).
-      - uses: ismailkattakath/repo-kit/actions/no-ai-trailer@2c2632e1fd3dd75283568120cfbb94b60dc8eef9 # 2026-12-04
+      - uses: ismailkattakath/repo-kit/actions/no-ai-trailer@9edbc53771407313ea60dbb517817d410fd434ac # v1.0.0
       # `expect` holds a deliberate SECOND copy of the heavy jobs' `if:`. If they drift, gate goes red.
       - if: ${{ !cancelled() }}
-        uses: kattakath/.github/actions/gate@c3ee8525c92805251696f4c38c774cc3fc73054e # v1.2.1
+        uses: kattakath/.github/actions/gate@840fc2eb3b0fd704ce0ed50a8ff8a7643dafff3a # v1.2.3
         with:
           needs: ${{ toJSON(needs) }}
           expect: >-
@@ -53,14 +53,14 @@ jobs:
   gitleaks:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true'
     # The ONE shared reusable (kattakath/.github gitleaks.yml).
-    uses: kattakath/.github/.github/workflows/gitleaks.yml@c3ee8525c92805251696f4c38c774cc3fc73054e # v1.2.1
+    uses: kattakath/.github/.github/workflows/gitleaks.yml@840fc2eb3b0fd704ce0ed50a8ff8a7643dafff3a # v1.2.3
 
   flake-check:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true'
     # The fleet's ONE flake-check (kattakath/.github nix-flake-check.yml, nix-config ADR-016), on both
     # Linux arches; all-systems-eval first evaluates every output on every declared system (darwin
     # included), then each leg builds its own system's checks, the repo-kit drift checks included.
-    uses: kattakath/.github/.github/workflows/nix-flake-check.yml@c3ee8525c92805251696f4c38c774cc3fc73054e # v1.2.1
+    uses: kattakath/.github/.github/workflows/nix-flake-check.yml@840fc2eb3b0fd704ce0ed50a8ff8a7643dafff3a # v1.2.3
     with:
       all-systems-eval: true
       timeout-minutes: 60

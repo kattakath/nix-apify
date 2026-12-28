@@ -1,0 +1,44 @@
+name: templates
+
+# What a new user does with each template, end to end: `nix flake init -t`, fill the throws,
+# `nix run .#write-files`, `nix flake check`, against this checkout of the core
+# (nix/template-init-check.sh). It needs the network (a fresh template locks its own inputs), so it
+# runs here and not as a sandboxed flake check (design spec A8). Not in `gate`: it observes, and
+# ci-watch reports it when it fails. No secret: PR code runs here.
+on:
+  push:
+    branches: [main]
+    paths: [templates/**, flake.nix, flake.lock, nix/**, src/**, schemas/**, .github/workflows/templates.yml]
+  pull_request:
+    paths: [templates/**, flake.nix, flake.lock, nix/**, src/**, schemas/**, .github/workflows/templates.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: templates-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  init-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [consumer, actor]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # Read-only: no authToken, so nothing is pushed from PR code.
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: kattakath
+      - name: git identity for the scratch repository
+        run: |
+          git config --global user.name "template-init-check"
+          git config --global user.email "template-init-check@example.invalid"
+      - run: nix/template-init-check.sh "${{ matrix.template }}" .

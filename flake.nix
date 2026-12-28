@@ -298,16 +298,29 @@
               touch "$out"
             '';
 
-            # GOES RED WHEN: README.md lacks a row of the generated exit-code table (verbatim) or a leaf
-            # command of the generated command table; or a README with one exit row removed passes.
-            readme-current = pkgs.runCommandLocal "readme-current" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-              python3 -I ${./nix/readme-check.py} ${./docs/cli.md} ${./README.md}
-              grep -v '^| 3 |' ${./README.md} > mutated
-              if python3 -I ${./nix/readme-check.py} ${./docs/cli.md} mutated 2>/dev/null; then
-                echo "readme-current: a README without exit row 3 passed" >&2; exit 1
-              fi
-              touch "$out"
-            '';
+            # GOES RED WHEN: README.md lacks a row of the generated exit-code table (verbatim), a leaf
+            # command of the generated command table, or a transform name of transforms.py (TRANSFORMS,
+            # CALLS); or a README with one exit row removed, or with `concat(` renamed, passes.
+            readme-current =
+              let
+                check =
+                  readme:
+                  "python3 -I ${./nix/readme-check.py} ${./docs/cli.md} ${readme} ${./src/nix_apify/transforms.py}";
+              in
+              pkgs.runCommandLocal "readme-current" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+                ${check "${./README.md}"}
+                grep -v '^| 3 |' ${./README.md} > mutated
+                if ${check "mutated"} 2>/dev/null; then
+                  echo "readme-current: a README without exit row 3 passed" >&2; exit 1
+                fi
+                sed 's/`concat(/`kontat(/g' ${./README.md} > mutated-transform
+                cmp -s ${./README.md} mutated-transform \
+                  && { echo "readme-current: the concat mutation did not apply" >&2; exit 1; }
+                if ${check "mutated-transform"} 2>/dev/null; then
+                  echo "readme-current: a README without concat( passed" >&2; exit 1
+                fi
+                touch "$out"
+              '';
 
             # GOES RED WHEN: a consumer's `[filter] entry` module that imports a package named in mkConsumer's
             # filterPythonPackages (pyyaml, outside the CLI's own closure) fails to load or filter through the

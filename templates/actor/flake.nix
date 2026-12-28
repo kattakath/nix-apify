@@ -88,7 +88,7 @@
           apps = (tools pkgs).apps // {
             default = (tools pkgs).apps.${cli};
           };
-          checks = (tools pkgs).checks;
+          inherit (tools pkgs) checks;
         };
     };
 }
