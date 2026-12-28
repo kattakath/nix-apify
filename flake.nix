@@ -140,6 +140,11 @@
         # so the same grouped PR must bump both. A non-root directory is scanned as-is for *.yml
         # (dependabot-core github_actions file_fetcher.rb: `workflows_dir = "."`), hence the full path.
         dependabot.githubActions.directories = [ "/templates/actor/.github/workflows" ];
+        # .claude/settings.json with the fleet's attribution block (kit-generated, drift-checked).
+        claude.enable = true;
+        # The repo-shape check: CLAUDE.md, the attribution block, LICENSE, the shared CI jobs and
+        # kattakath/.github pins no more than one release behind (repo-kit modules/shape.nix).
+        shape.enable = true;
       };
 
       flake = {
@@ -361,6 +366,8 @@
             # .github/workflows/ci.yml outside its header comment block (the first contiguous run of `#`
             # lines; line 1, `name: ci`, precedes it), or a copy with one body line changed passes. The
             # core's file is the one source; Dependabot bumps it, and this check carries the bump over.
+            # Also red when the template's arm-dependabot, status-labels or update-flake-lock caller
+            # differs from the core's (heartbeat-slug masked), or a mutated status-labels copy passes.
             actor-template-ci-drift = pkgs.runCommandLocal "actor-template-ci-drift" { } ''
               strip() { awk 'h == 0 && /^#/ { h = 1 } h == 1 && /^#/ { next } h == 1 { h = 2 } { print }' "$1"; }
               strip ${./.github/workflows/ci.yml} > core
@@ -377,6 +384,27 @@
                 || { echo "actor-template-ci-drift: the self-test mutation did not apply" >&2; exit 1; }
               if cmp -s core mutated-stripped; then
                 echo "actor-template-ci-drift: a mutated copy passed" >&2; exit 1
+              fi
+              # The repo-kit callers (copied from repo-kit's template): byte-equal to the core's, except
+              # update-flake-lock's heartbeat-slug, which names the repository.
+              slug() { sed 's/^\( *heartbeat-slug: \).*/\1SLUG/' "$1"; }
+              for f in arm-dependabot status-labels update-flake-lock; do
+                slug ${./.github/workflows}/$f.yml > "core-$f"
+                slug ${./templates/actor/.github/workflows}/$f.yml > "template-$f"
+                cmp -s "core-$f" "template-$f" || {
+                  echo "actor-template-ci-drift: templates/actor/.github/workflows/$f.yml differs from the core's" >&2
+                  diff "core-$f" "template-$f" >&2 || true
+                  exit 1
+                }
+              done
+              grep -q '^ *heartbeat-slug: SLUG$' core-update-flake-lock \
+                || { echo "actor-template-ci-drift: the slug mask did not apply" >&2; exit 1; }
+              sed 's/v1\./v9./' ${./templates/actor/.github/workflows}/status-labels.yml > mutated-sl
+              slug mutated-sl > mutated-sl-masked
+              grep -q 'v9\.' mutated-sl-masked \
+                || { echo "actor-template-ci-drift: the status-labels mutation did not apply" >&2; exit 1; }
+              if cmp -s core-status-labels mutated-sl-masked; then
+                echo "actor-template-ci-drift: a mutated status-labels.yml passed" >&2; exit 1
               fi
               touch "$out"
             '';
