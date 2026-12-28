@@ -20,7 +20,8 @@ def run(handler, url="https://example.invalid/start", resolver=public):
     seen = []
 
     def recorded(request):
-        seen.append(str(request.url))
+        # the URL the fetch meant: the request itself goes to the checked address, with the name in Host
+        seen.append(str(request.url.copy_with(netloc=request.headers["host"].encode("ascii"))))
         return handler(request)
 
     async def go():
@@ -38,6 +39,33 @@ def test_a_plain_html_page_is_read():
         "https://example.invalid/start",
     )
     assert seen == ["https://example.invalid/start"]
+
+
+def test_the_request_connects_to_the_checked_address_not_a_second_lookup():
+    sent = []
+    answers = iter([[PUBLIC], ["127.0.0.1"]])  # a rebinding resolver: public at the check, loopback after
+
+    async def rebinding(host, port):
+        return next(answers)
+
+    def handler(request):
+        sent.append((request.url.host, request.headers["host"], request.extensions.get("sni_hostname")))
+        return httpx2.Response(200, headers=HTML, content=b"<p>ok</p>")
+
+    page, _ = run(handler, url="https://example.invalid:8443/start", resolver=rebinding)
+    assert page.text == "<p>ok</p>" and page.final_url == "https://example.invalid:8443/start"
+    assert sent == [(PUBLIC, "example.invalid:8443", "example.invalid")]
+
+
+def test_an_ip_literal_url_is_sent_without_a_server_name():
+    sent = []
+
+    def handler(request):
+        sent.append((request.url.host, request.extensions.get("sni_hostname")))
+        return httpx2.Response(200, headers=HTML, content=b"x")
+
+    run(handler, url=f"http://{PUBLIC}/start")
+    assert sent == [(PUBLIC, None)]
 
 
 def test_redirects_are_followed_by_hand_and_each_hop_is_checked():

@@ -4,7 +4,9 @@ never imported here, so tests/ drive this with httpx2.MockTransport offline.
 
 - Redirects are followed by hand, at most MAX_HOPS. EVERY hop (the start URL included) must be http(s) and
   must resolve only to public addresses (no loopback, private, link-local such as 169.254.169.254,
-  reserved, multicast or unspecified) before it is requested.
+  reserved, multicast or unspecified) before it is requested, and the request connects to the address
+  that was checked (pinned_request), never to a second lookup of the name: a DNS answer that changes
+  between the check and the connect (rebinding) cannot reach a private address.
 - Each request is streamed inside a REQUEST_DEADLINE_S deadline; a body stops at MAX_PAGE_BYTES (a larger
   page is refused, not truncated into a record); only HTML is read.
 
@@ -50,8 +52,9 @@ class Refused(Exception):
     """A hop that must not be requested: its scheme or one of its addresses."""
 
 
-async def check_target(url: str, resolver: Resolver) -> None:
-    """Raise Refused unless `url` is http(s) and every address its host has is public."""
+async def check_target(url: str, resolver: Resolver) -> str:
+    """Raise Refused unless `url` is http(s) and every address its host has is public; return the address
+    to connect to (the first one checked), so the request cannot re-resolve to another (DNS rebinding)."""
     parsed = httpx2.URL(url)
     if parsed.scheme not in ("http", "https") or not parsed.host:
         raise Refused(f"refused: not an http(s) URL ({parsed.scheme or 'no'} scheme)")
@@ -65,6 +68,25 @@ async def check_target(url: str, resolver: Resolver) -> None:
     bad = [a for a in addresses if not public_address(a)]
     if bad or not addresses:
         raise Refused(f"refused: {parsed.host} resolves to a non-public address ({', '.join(bad) or 'none'})")
+    return addresses[0].split("%", 1)[0]
+
+
+def pinned_request(client: httpx2.AsyncClient, url: str, address: str) -> httpx2.Request:
+    """A GET of `url` sent to the checked `address`: the URL's host becomes the address, while the Host
+    header and the TLS server name (SNI, and the certificate's hostname check: httpcore2 passes
+    `sni_hostname` to the TLS handshake as `server_hostname`) stay the URL's own host."""
+    parsed = httpx2.URL(url)
+    extensions = {}
+    try:
+        ipaddress.ip_address(parsed.host)
+    except ValueError:
+        extensions["sni_hostname"] = parsed.host
+    return client.build_request(
+        "GET",
+        parsed.copy_with(host=address),
+        headers={"Host": parsed.netloc.decode("ascii")},
+        extensions=extensions,
+    )
 
 
 def make_client(transport: httpx2.AsyncBaseTransport | None = None) -> httpx2.AsyncClient:
@@ -92,18 +114,25 @@ def _html(content_type: str) -> bool:
     return not content_type or content_type.split(";", 1)[0].strip().lower() in HTML_TYPES
 
 
-async def _get(client: httpx2.AsyncClient, url: str) -> tuple[int, str | None, str, bytes, bool, str | None]:
-    """One GET, streamed inside the deadline; the body is read only for a final HTML response."""
-    async with asyncio.timeout(REQUEST_DEADLINE_S), client.stream("GET", url) as r:
-        ctype = r.headers.get("content-type", "")
-        body, too_big = bytearray(), False
-        if r.status_code not in REDIRECTS and r.status_code < 400 and _html(ctype):
-            async for chunk in r.aiter_bytes():
-                body += chunk
-                if len(body) > MAX_PAGE_BYTES:
-                    too_big = True
-                    break
-        return r.status_code, r.headers.get("location"), ctype, bytes(body), too_big, r.charset_encoding
+async def _get(
+    client: httpx2.AsyncClient, url: str, address: str
+) -> tuple[int, str | None, str, bytes, bool, str | None]:
+    """One GET to the checked address, streamed inside the deadline; the body is read only for a final HTML
+    response."""
+    async with asyncio.timeout(REQUEST_DEADLINE_S):
+        r = await client.send(pinned_request(client, url, address), stream=True)
+        try:
+            ctype = r.headers.get("content-type", "")
+            body, too_big = bytearray(), False
+            if r.status_code not in REDIRECTS and r.status_code < 400 and _html(ctype):
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_PAGE_BYTES:
+                        too_big = True
+                        break
+            return r.status_code, r.headers.get("location"), ctype, bytes(body), too_big, r.charset_encoding
+        finally:
+            await r.aclose()
 
 
 async def fetch_page(client: httpx2.AsyncClient, url: str, resolver: Resolver = resolve) -> Page:
@@ -111,8 +140,8 @@ async def fetch_page(client: httpx2.AsyncClient, url: str, resolver: Resolver = 
     target = url
     try:
         for hop in range(MAX_HOPS + 1):
-            await check_target(target, resolver)
-            status, location, ctype, body, too_big, charset = await _get(client, target)
+            address = await check_target(target, resolver)
+            status, location, ctype, body, too_big, charset = await _get(client, target, address)
             if status in REDIRECTS and location:
                 if hop == MAX_HOPS:
                     return Page(status, error=f"too many redirects (more than {MAX_HOPS})")

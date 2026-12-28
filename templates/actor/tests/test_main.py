@@ -101,7 +101,8 @@ def test_main_never_requests_a_redirect_to_a_metadata_address(main, monkeypatch)
     seen = []
 
     def handler(request):
-        seen.append(str(request.url))
+        # the URL meant: the request goes to the checked address (fetch.pinned_request), the name in Host
+        seen.append(str(request.url.copy_with(netloc=request.headers["host"].encode("ascii"))))
         return httpx2.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
 
     serve(main, monkeypatch, handler)
