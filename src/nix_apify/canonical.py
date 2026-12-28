@@ -10,6 +10,13 @@ an external interpreter (a JS port) reproduces the files byte for byte:
   `0.00001`, `1.5e-7`, `1e+21`); an integer outside +-(2**53 - 1), NaN or an infinity cannot be encoded;
 - `true`, `false`, `null`.
 A value that cannot be encoded raises CanonicalError (the caller rejects the row as `encode`).
+
+This is RFC 8785, the JSON Canonicalization Scheme (JCS): its §3.2.2 (ECMAScript serialization) and
+§3.2.3 (sort by UTF-16 code units). tests/test_canonical_rfc8785.py holds every Appendix B number vector.
+Stricter than JCS in one way: an integer outside +-(2**53 - 1) is refused, not rounded to a double.
+Rejected: the `rfc8785` package (Trail of Bits, in nixpkgs). It would add a second runtime dependency to
+the CLI closure (jsonschema only, stdlib-first), and the parity fixtures under golden/enrich/ pin these
+bytes, so a library swap gains no behaviour. Revisit it if the encoder ever needs a fix.
 """
 
 from __future__ import annotations

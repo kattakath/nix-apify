@@ -1,5 +1,10 @@
 # nix-apify Plan 2 — producing Actors Implementation Plan
 
+> **Status: EXECUTED** (stamped 2026-12-28). Built from `235eec0` (actor gen-schemas) through `3c5e389`
+> (templates.actor) on 2026-12-11; the final whole-branch review landed as `6f14319` (2026-12-21, spec §9
+> amendments A1–A13). The first Actor (Task 7) is the kattakath/apify-structured-data repository. The
+> checkboxes below were never ticked: read them as the plan as written, not as open work.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A tested producer path in the nix-apify core (compute-capped own-Actor runs, `actor gen-schemas`, `actor push-check` / `actor push`, `actor publish-check`, `templates.actor`, ADR NA-0001) and a first generic Actor, a structured-data extractor, taken to a private push and one capped cloud run.

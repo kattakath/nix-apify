@@ -1,5 +1,11 @@
 # nix-apify core Implementation Plan
 
+> **Status: EXECUTED** (stamped 2026-12-28). Built from `3f947ac` (skeleton, harness.toml loader, flake
+> checks) to `92aa94c` (example consumer, mkConsumer, template), all on 2026-12-11; the plugin side lives in
+> kattakath/skills `plugins/apify-harness`. The checkboxes below were never ticked: read them as the plan
+> as written, not as open work. Where the build diverged, the spec's "Amendments from the build" table
+> says so.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A Nix flake whose CLI runs any pay-per-event Apify Store Actor from a declarative TOML profile — pinned build, hard per-run and monthly $ caps, drift detection, normalization to a consumer-owned record contract — plus a Claude Code / Grok Build plugin that routes agents through it.

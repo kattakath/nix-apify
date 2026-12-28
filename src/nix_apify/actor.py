@@ -185,13 +185,17 @@ TEST_PYTHON_ENV = "NIX_APIFY_TEST_PYTHON"
 _TOKEN = re.compile(r"apify_api_[A-Za-z0-9]{20,}")
 _ACTOR_VERSION = re.compile(r"\d+\.\d+")
 # Apify's dataset `fields` is JSON Schema draft-07: these 2019-09 / 2020-12 keywords are not understood.
-_NOT_DRAFT07 = frozenset(
-    {
-        "prefixItems", "$dynamicRef", "$dynamicAnchor", "dependentRequired", "dependentSchemas",
-        "unevaluatedProperties", "unevaluatedItems", "$defs", "$anchor", "$recursiveRef",
-        "$recursiveAnchor", "minContains", "maxContains", "contentSchema",
-    }
-)  # fmt: skip
+# Derived from jsonschema's own keyword tables (every validator 2019-09 or 2020-12 has that draft-07
+# lacks), plus the later keywords jsonschema reads without a validator of their own: identifiers and
+# containers (`$defs`, the anchors), `contentSchema` (annotation only) and `minContains` / `maxContains`
+# (read inside the `contains` validator). Only that second set is kept by hand.
+_LATER_NON_VALIDATORS = frozenset(
+    {"$defs", "$anchor", "$dynamicAnchor", "$recursiveAnchor", "contentSchema", "minContains", "maxContains"}
+)
+_NOT_DRAFT07 = (
+    frozenset(jsonschema.Draft201909Validator.VALIDATORS)
+    | frozenset(jsonschema.Draft202012Validator.VALIDATORS)
+) - frozenset(jsonschema.Draft7Validator.VALIDATORS) | _LATER_NON_VALIDATORS
 _DATA_VALUES = frozenset({"enum", "const", "default", "examples", "example"})  # values, not sub-schemas
 _NAME_MAPS = frozenset({"properties", "patternProperties", "definitions", "dependencies"})  # keys are names
 _RunFn = Callable[..., Any]  # subprocess.run-shaped: (argv, cwd=..., check=...) -> .returncode
@@ -449,6 +453,13 @@ PERSONAL_DATA_TERMS = (
     "email", "phone", "address", "birth", "first_name", "last_name", "full_name", "ssn", "passport",
 )  # fmt: skip
 PAY_PER_EVENT = ".actor/pay_per_event.json"
+# The README scan reads only CommonMark's ATX `##` headings outside fenced code blocks (spec 0.31.2
+# §4.2 and §4.5: up to 3 spaces of indent, a closing fence of the same character at least as long).
+# Rejected: markdown-it-py's token stream (`heading_open` with tag h2). It is in nixpkgs, but it would add
+# a second runtime dependency to the CLI closure, which is jsonschema only (stdlib-first, the design
+# spec's tech stack). The cost of this choice: setext headings and headings inside lists or block quotes
+# are not seen (a README that uses them for a required section is refused), and a `## ` line inside a raw
+# HTML block is counted as a heading.
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _HEADING = re.compile(r" {0,3}## +(.*?)(?: +#+)? *$")

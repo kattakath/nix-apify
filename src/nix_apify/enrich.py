@@ -3,7 +3,7 @@ the two record sets. Offline and deterministic: the same records and pipeline gi
 (canonical-json-v1), which an external interpreter reproduces from the exported pipeline
 (profiles.v1 `pipelines`) and checks against the golden set under golden/enrich/.
 
-Rules (the ONE statement of them; the export and docs/enrich.md point here):
+Rules (the ONE statement of them; the profiles export points here):
 - Derived input. From the source records in file order take `url_field` when it is a non-empty string,
   drop repeats (first one kept), keep the first N (N = the source plan's limit). The enrich input is the
   enrich profile's `input.defaults`, then `aliases["urls"]` := the urls (as strings, or `{"url": u}`

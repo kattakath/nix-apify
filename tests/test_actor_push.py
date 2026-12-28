@@ -243,6 +243,13 @@ def test_draft07_only_keywords(root, keyword, node, pointer):
     assert any(keyword in p and pointer in p for p in problems), problems
 
 
+def test_draft07_keyword_set_is_derived_and_spares_draft07():
+    import jsonschema
+
+    assert not actor._NOT_DRAFT07 & set(jsonschema.Draft7Validator.VALIDATORS)
+    assert {"prefixItems", "unevaluatedProperties", "$dynamicRef", "dependentRequired"} <= actor._NOT_DRAFT07
+
+
 def test_draft07_defs_anywhere_and_property_names_are_not_keywords(root):
     path = root / "records" / "widget.v1.json"
     doc = json.loads(path.read_text())

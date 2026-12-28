@@ -78,6 +78,8 @@ let
   # `nix run .#refresh -- <slug> [--in k=v ...]`: the paid refresh with the token read from the Keychain
   # by item NAME. A name already set in the environment is used as is (a CI, a parent `secret exec`).
   # `secret` comes from the host PATH (the operator's fleet tool), never from the store.
+  # It wraps this consumer's own CLI (`<cli> refresh`), not the Apify CLI: `apify call` has no per-run
+  # max-charge flag and no ledger, so a raw `apify call` would skip the caps this wrapper exists to keep.
   refreshApp = pkgs.writeShellApplication {
     name = "${cli}-refresh";
     inherit runtimeInputs;
