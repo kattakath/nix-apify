@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
@@ -34,6 +32,8 @@ from nix_apify.pricing import (
 from nix_apify.profile import Lock, _pinned, load_lock, load_profile, lock_text, validate_against_lock
 from nix_apify.runner import ts, utc_now
 from nix_apify.schema_scrub import LOCK_VERSION, scrub_schema
+
+from .atomic import publish
 
 DEFAULT_CAP_USD = "0.50"
 DRIFT_FIELDS = (
@@ -215,15 +215,12 @@ def _render_toml(
     return "\n".join(lines) + "\n"
 
 
-def _tmp(directory: Path, text: str, suffix: str) -> str:
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".profile-", suffix=suffix)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    except BaseException:
-        os.unlink(tmp)
-        raise
-    return tmp
+def _publish_pair(toml_path: Path, toml_text: str, lock_path: Path, lock_json: str) -> None:
+    """The lock first, the profile last (atomic.publish), once both drafts load and still agree."""
+    publish(
+        [(lock_path, lock_json), (toml_path, toml_text)],
+        check=lambda t: validate_against_lock(load_profile(t[1]), load_lock(t[0])),
+    )
 
 
 def _ppe_pricing(full_name: str, actor: dict[str, Any], me: dict[str, Any], now: datetime) -> dict[str, Any]:
@@ -350,21 +347,7 @@ def add(
     lock_json = lock_text(lock)
 
     actors_dir.mkdir(parents=True, exist_ok=True)
-    toml_tmp = lock_tmp = None
-    try:
-        toml_tmp, lock_tmp = (
-            _tmp(actors_dir, toml_text, ".toml.tmp"),
-            _tmp(actors_dir, lock_json, ".json.tmp"),
-        )
-        validate_against_lock(load_profile(Path(toml_tmp)), load_lock(Path(lock_tmp)))  # the draft must load
-        os.replace(lock_tmp, lock_path)
-        lock_tmp = None
-        os.replace(toml_tmp, toml_path)
-        toml_tmp = None
-    finally:
-        for leftover in (toml_tmp, lock_tmp):
-            if leftover:
-                os.unlink(leftover)
+    _publish_pair(toml_path, toml_text, lock_path, lock_json)  # the draft must load
     return toml_path, lock_path
 
 
@@ -532,21 +515,5 @@ def repin(
     if len(lines) != 1 or lines[0][1] != profile.build:
         raise HarnessError(EXIT_USAGE, f'{toml_path.name}: expected exactly one `build = "..."` line')
     new_toml = _BUILD_LINE.sub(lambda m: f'{m.group(1)}"{number}"', toml_text, count=1)
-    toml_tmp = lock_tmp = None
-    try:
-        toml_tmp, lock_tmp = (
-            _tmp(actors_dir, new_toml, ".toml.tmp"),
-            _tmp(actors_dir, lock_text(new), ".json.tmp"),
-        )
-        validate_against_lock(
-            load_profile(Path(toml_tmp)), load_lock(Path(lock_tmp))
-        )  # both must still agree
-        os.replace(lock_tmp, lock_path)
-        lock_tmp = None
-        os.replace(toml_tmp, toml_path)
-        toml_tmp = None
-    finally:
-        for leftover in (toml_tmp, lock_tmp):
-            if leftover:
-                os.unlink(leftover)
+    _publish_pair(toml_path, new_toml, lock_path, lock_text(new))  # both must still agree
     return Repin(slug, number, changes, written=True)

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +16,8 @@ from nix_apify.filter import held, preflight, preflight_filter
 from nix_apify.ledger import validate_run_id
 from nix_apify.profile import load_contract, load_profile
 from nix_apify.transforms import RunContext, TransformError, apply, delete_path, iso_utc
+
+from .atomic import publish, write_atomic
 
 
 @dataclass(frozen=True)
@@ -49,19 +49,8 @@ def _pointer(err: jsonschema.ValidationError) -> str:
 
 
 def _publish(files: list[tuple[Path, list[str]]]) -> None:
-    """Write every temp first, then rename in the given order (the last file is the commit marker)."""
-    temps: list[tuple[Path, Path]] = []
-    try:
-        for path, lines in files:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            temps.append((tmp, path))
-            tmp.write_text("".join(lines), encoding="utf-8")
-        for tmp, path in temps:
-            os.replace(tmp, path)
-    finally:
-        for tmp, _ in temps:
-            tmp.unlink(missing_ok=True)
+    """atomic.publish: every temp first, then replaced in the given order (the last file is the commit marker)."""
+    publish([(path, "".join(lines)) for path, lines in files])
 
 
 SIDECAR_SUFFIX = ".run.json"
@@ -96,16 +85,7 @@ def write_run_context(raw_path: Path, run: dict[str, Any]) -> Path:
         "act_id": run.get("actId"),
         "build_number": run.get("buildNumber"),
     }
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(body, sort_keys=True) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    write_atomic(path, json.dumps(body, sort_keys=True) + "\n")
     return path
 
 

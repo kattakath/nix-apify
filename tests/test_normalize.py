@@ -139,7 +139,7 @@ def test_rejects_renamed_before_records(tmp_path, monkeypatch):
     order = []
     real = os.replace
     monkeypatch.setattr(
-        "nix_apify.normalize.os.replace",
+        "nix_apify.atomic.os.replace",
         lambda a, b: (order.append(Path(b).parent.parent.parent.name), real(a, b))[1],
     )
     run(tmp_path)
@@ -156,7 +156,7 @@ def test_failed_publish_leaves_no_records_and_no_tmp(tmp_path, monkeypatch):
             raise OSError("disk full")
         real(a, b)
 
-    monkeypatch.setattr("nix_apify.normalize.os.replace", flaky)
+    monkeypatch.setattr("nix_apify.atomic.os.replace", flaky)
     with pytest.raises(OSError):
         run(tmp_path)
     assert not list(tmp_path.rglob("*.tmp"))

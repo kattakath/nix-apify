@@ -4,9 +4,7 @@ actor-lock.v2)."""
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +17,8 @@ from nix_apify.errors import EXIT_DRIFT, EXIT_PRICING, EXIT_USAGE, HarnessError
 from nix_apify.pricing import COMPUTE, PPE
 from nix_apify.schema_scrub import LOCK_VERSION, scrub_schema
 from nix_apify.transforms import TransformError, parse_spec, source_paths
+
+from .atomic import write_atomic
 
 # a profile's [cost] mode -> the lock pricing_model it must sit on
 MODE_MODEL = {"ppe": PPE, "compute": COMPUTE}
@@ -217,14 +217,7 @@ def rewrite_lock(path: Path) -> bool:
     text = lock_text(new)
     if text == path.read_text(encoding="utf-8"):
         return False
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".lock-", suffix=".json.tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+    write_atomic(path, text)
     return True
 
 

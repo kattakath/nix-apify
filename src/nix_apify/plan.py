@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import tempfile
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -17,6 +15,8 @@ import jsonschema
 from nix_apify.cost import projected_max
 from nix_apify.errors import EXIT_COST, EXIT_USAGE, HarnessError
 from nix_apify.profile import Lock, Profile, check_pricing_model, validate_against_lock
+
+from .atomic import write_atomic
 
 _HASH_RE = re.compile(r"^[0-9a-f]{16}$")
 
@@ -194,18 +194,7 @@ def _plan_doc(plan: Plan) -> dict[str, Any]:
 
 def write_plan(state_root: Path, plan: Plan) -> Path:
     path = plan_path(state_root, plan.plan_hash)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".plan-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(_plan_doc(plan), f, sort_keys=True, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    write_atomic(path, json.dumps(_plan_doc(plan), sort_keys=True, indent=2) + "\n")
     return path
 
 

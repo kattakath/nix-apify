@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
-import tempfile
 import time
 import uuid
 from collections.abc import Callable
@@ -72,6 +70,8 @@ from nix_apify.profile import (
     validate_against_lock,
 )
 from nix_apify.transforms import iso_utc, month_key
+
+from .atomic import atomic_writer
 
 DEFAULT_DEADLINE_S = 3600
 POLL_PAUSE_S = 2.0
@@ -741,21 +741,13 @@ def fetch(
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{run_id}.jsonl"
     count = 0
-    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=f".{run_id}-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            for item in api.iter_dataset_items(dataset_id):
-                try:
-                    f.write(json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n")
-                except ValueError:
-                    raise HarnessError(EXIT_FAILURE, f"dataset item {count} is not strict JSON") from None
-                count += 1
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_writer(path) as f:
+        for item in api.iter_dataset_items(dataset_id):
+            try:
+                f.write(json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n")
+            except ValueError:
+                raise HarnessError(EXIT_FAILURE, f"dataset item {count} is not strict JSON") from None
+            count += 1
     # after the rows: a raw file without its sidecar is refused by normalize ("re-fetch"), never misread
     write_run_context(path, {**current, "id": run_id})
     return FetchResult(run_id, slug, path, count)

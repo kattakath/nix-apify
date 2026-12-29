@@ -28,6 +28,8 @@ from nix_apify.config import schema_path
 from nix_apify.errors import EXIT_FAILURE, EXIT_USAGE, HarnessError
 from nix_apify.profile import RECORD_RE
 
+from .atomic import write_atomic
+
 DATASET_SCHEMA = Path(".actor") / "dataset_schema.json"
 _ACTOR_NAME = re.compile(r"[a-z0-9-]{3,63}")
 _DROPPED = ("$schema", "$id")  # identify the contract document, not the fields it describes
@@ -146,21 +148,11 @@ def render_dataset_schema(contract: dict[str, Any]) -> str:
 
 
 def _write_atomic(target: Path, data: bytes, rel: Path) -> None:
-    """Temp file in the target's directory, then os.replace; a failure names the path only."""
-    tmp = None
+    """atomic.write_atomic; a failure names the path only."""
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".gen-schemas-")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, target)
-        tmp = None
+        write_atomic(target, data)
     except OSError:
         raise HarnessError(EXIT_FAILURE, f"cannot write {rel}") from None
-    finally:
-        if tmp is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
 
 
 def gen_schemas(root: Path, check: bool) -> list[Path]:

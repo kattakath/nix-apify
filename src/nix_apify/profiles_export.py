@@ -13,9 +13,7 @@ consumer's git HEAD, so a dirty tree is refused unless asked for.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +23,8 @@ from nix_apify.pipeline import exported, gate_export, load_pipeline, pipeline_na
 from nix_apify.pricing import COMPUTE
 from nix_apify.profile import Lock, Profile, load_contract, load_lock, profile_slugs, validate_profile
 from nix_apify.schema_errors import violations
+
+from .atomic import write_atomic
 
 VERSION = "profiles.v1"
 MAX_REPORTED = 50
@@ -147,26 +147,12 @@ def render(doc: dict[str, Any]) -> str:
     return json.dumps(doc, sort_keys=True, indent=2) + "\n"
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_export(path: Path, text: str) -> None:
+    """atomic.write_atomic; a failure names the file only."""
     try:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".export-", suffix=".tmp")
+        write_atomic(path, text)
     except OSError:
         raise HarnessError(EXIT_USAGE, f"cannot write {path.name}") from None
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(tmp, 0o666 & ~umask)  # mkstemp makes it 0600; a plain write would honour the umask
-        os.replace(tmp, path)
-    except OSError:
-        Path(tmp).unlink(missing_ok=True)
-        raise HarnessError(EXIT_USAGE, f"cannot write {path.name}") from None
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
 
 
 def export(root: Path, harness: Harness, out: Path | None, allow_dirty: bool) -> str:
@@ -175,5 +161,5 @@ def export(root: Path, harness: Harness, out: Path | None, allow_dirty: bool) ->
     check(doc)
     text = render(doc)
     if out is not None:
-        write_atomic(out, text)
+        write_export(out, text)
     return text

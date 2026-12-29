@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
 import tomllib
 from dataclasses import asdict, dataclass
 from decimal import Decimal
@@ -49,6 +47,8 @@ from nix_apify.profile import (
     validate_profile,
 )
 from nix_apify.schema_scrub import WIRE_EDITORS
+
+from .atomic import write_atomic
 
 
 @dataclass(frozen=True)
@@ -277,18 +277,7 @@ def write_pipeline_plan(state_root: Path, pp: PipelinePlan) -> Path:
     doc = asdict(pp)
     doc["source"] = pp.source.plan_hash
     path = pipeline_plan_path(state_root, pp.pipeline_hash)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".pipeline-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(doc, f, sort_keys=True, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    write_atomic(path, json.dumps(doc, sort_keys=True, indent=2) + "\n")
     return path
 
 
