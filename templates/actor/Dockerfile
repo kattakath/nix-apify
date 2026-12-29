@@ -1,7 +1,7 @@
 # First, specify the base Docker image.
 # You can see the Docker images from Apify at https://hub.docker.com/r/apify/.
 # You can also use any other image from Docker Hub.
-FROM apify/actor-python:3.14
+FROM apify/actor-python:3.14@sha256:63bad2e124f73ca08e76a27f1db3680ce80bcf1a60a97011bcb11fa5d8c046b5
 
 # Second, copy just requirements.txt into the Actor image,
 # since it should be the only file that affects the dependency install in the next step,

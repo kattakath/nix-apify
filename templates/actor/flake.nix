@@ -63,6 +63,14 @@
         # .github/workflows and kattakath/.github pins no more than one release behind.
         shape.enable = true;
         # .gitignore stays upstream's bytes plus the overlay's block (UPSTREAM `+.gitignore`), not the kit's.
+        # The Dockerfile pins its base image by digest; Dependabot bumps it as a PR (a human merges it).
+        dependabot.updates = [
+          {
+            package-ecosystem = "docker";
+            directory = "/";
+            schedule.interval = "weekly";
+          }
+        ];
       };
 
       perSystem =

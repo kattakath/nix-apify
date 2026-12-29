@@ -136,6 +136,15 @@
         # so the same grouped PR must bump both. A non-root directory is scanned as-is for *.yml
         # (dependabot-core github_actions file_fetcher.rb: `workflows_dir = "."`), hence the full path.
         dependabot.githubActions.directories = [ "/templates/actor/.github/workflows" ];
+        # templates/actor/Dockerfile pins its base image by digest (UPSTREAM `@Dockerfile`); this entry
+        # bumps the digest as a PR (7-day cooldown from the kit; a third-party pin, so a human merges it).
+        dependabot.updates = [
+          {
+            package-ecosystem = "docker";
+            directory = "/templates/actor";
+            schedule.interval = "weekly";
+          }
+        ];
         # .claude/settings.json with the fleet's attribution block (kit-generated, drift-checked).
         claude.enable = true;
         # The repo-shape check: CLAUDE.md, the attribution block, LICENSE, the shared CI jobs and
@@ -479,6 +488,11 @@
                 red "a .gitignore not starting with upstream's bytes" \
                   "{ printf x; cat .gitignore; } > g && mv g .gitignore"
                 red "a .gitignore appending a ! (un-ignore) line" "echo '!storage' >> .gitignore"
+                red "a Dockerfile FROM without its digest" \
+                  "sed 's|@sha256:[0-9a-f]*||' Dockerfile > d && mv d Dockerfile"
+                red "a digest-pinned Dockerfile edited beyond FROM" "echo '# edited by hand' >> Dockerfile"
+                red "an @ line for a path other than Dockerfile" \
+                  "sed 's|^\.dockerignore\$|@.dockerignore|' UPSTREAM > u && mv u UPSTREAM"
                 red "an UPSTREAM missing $vendored" "grep -vx '$vendored' UPSTREAM > u && mv u UPSTREAM"
                 red "a + line for a path other than .gitignore" \
                   "sed 's|^$vendored\$|+$vendored|' UPSTREAM > u && mv u UPSTREAM"
