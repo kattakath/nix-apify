@@ -287,6 +287,8 @@
                 cuWhy = "usage/" + "monthly";
                 homes = {
                   ${cuWhy} = "docs/superpowers/specs/2026-12-11-nix-apify-actors-design.md";
+                  # the same reason, reworded (README restated it so until fleet d4-059)
+                  ${"monthly usage " + "endpoint"} = "docs/superpowers/specs/2026-12-11-nix-apify-actors-design.md";
                   ${"projected max " + "≤ monthly cap"} = "docs/superpowers/specs/2026-12-11-nix-apify-design.md";
                 };
               in

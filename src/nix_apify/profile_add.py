@@ -162,6 +162,10 @@ class _Sizing:
     cap_usd: str
 
 
+# Rendered by hand, not by a TOML writer (fleet d4-068): the draft carries guidance comments (`# TODO`, `# hard
+# $ cap per run`) that a writer cannot emit (nixpkgs `python3Packages.tomli-w` 1.2.0 writes no comments),
+# and the CLI stays stdlib-first (`jsonschema` its one dependency). Every string goes through `_q`, and
+# the draft is re-read with `tomllib` (validate_against_lock) before it is kept.
 def _render_toml(
     full_name: str,
     build: str,

@@ -36,7 +36,7 @@
       "description": "COMPUTE on a compute run's starting/started line (your own Actor); absent on a pay-per-event line. A compute charge is settled once it is reported and above $0.",
       "const": "COMPUTE"
     },
-    "memory_mbytes": { "description": "Compute runs: the memory sent with the run.", "type": "integer", "minimum": 128 },
+    "memory_mbytes": { "description": "Compute runs: the memory sent with the run.", "type": "integer", "enum": [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768] },
     "timeout_secs": { "description": "Compute runs: the timeout sent with the run.", "type": "integer", "minimum": 1 },
     "compute_unit_usd": { "description": "Compute runs: the locked $ per compute unit the run was projected with.", "type": "number", "exclusiveMinimum": 0 },
     "charged_event_counts": {

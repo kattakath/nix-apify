@@ -110,6 +110,12 @@ fields = ["videoFileUrl"]
 - **Transforms** are a small fixed set in core: the `TRANSFORMS` and `CALLS` registries in
   `src/nix_apify/transforms.py` are the one list (the README's table is held to them by
   `checks.readme-current`). A new transform is a core change with a test; a new actor is never one.
+  Why not an off-the-shelf mapping language (recorded 2026-12-29, fleet d4-065; a judgement, not a
+  measurement): JMESPath (nixpkgs `python3Packages.jmespath` 1.1.0) selects and reshapes JSON but has no
+  date or duration functions, so `iso8601`, `relative_ago` and `minutes_to_s` would still be custom
+  functions; jq is a second language and a runtime binary for every consumer; JSONata has no nixpkgs
+  package. A closed set keeps the CLI's one runtime dependency (`jsonschema`), lets `profile validate`
+  refuse an unknown transform offline, and gives each transform its own test.
 - **Canonical input knobs** (`query`, `queries`, `limit`, `urls`, `sort`, `since_days`, …) are
   declared in `harness.toml`; each profile aliases them. Unknown/unsupported knob → refusal, not
   silent drop.

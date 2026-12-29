@@ -447,8 +447,8 @@ def push(root: Path, run: _RunFn = subprocess.run, *, tests_run: _RunFn = subpro
 # ---- publish-check ----------------------------------------------------------------------------------
 
 README_HEADINGS = ("What it does", "Input", "Output", "Pricing", "Limits", "Legal")
-# A STARTING set, not a complete privacy review: a contract field named like one of these (exactly, or as
-# `<prefix>_term` / `term_<suffix>`; camelCase is read as snake_case) is refused for a Store listing.
+# A STARTING set, not a complete privacy review: a contract field whose name matches one of these is refused
+# for a Store listing. The matching rule lives in `_personal`'s docstring.
 PERSONAL_DATA_TERMS = (
     "email", "phone", "address", "birth", "first_name", "last_name", "full_name", "ssn", "passport",
 )  # fmt: skip

@@ -136,6 +136,23 @@ def test_memory_sizes_have_one_source():
     schema = json.loads(schema_path("actor-profile.v1.json").read_text())
     assert tuple(schema["properties"]["cost"]["properties"]["memory_mbytes"]["enum"]) == compute.MEMORY_MBYTES
 
+    # every schema that declares memory_mbytes (not a $ref to one) pins the same enum (fleet d4-045)
+    def declared(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "memory_mbytes" and isinstance(value, dict) and "$ref" not in value:
+                    yield value
+                yield from declared(value)
+        elif isinstance(node, list):
+            for item in node:
+                yield from declared(item)
+
+    for name in ("actor-profile.v1.json", "profiles.v1.json", "ledger-entry.v1.json"):
+        found = list(declared(json.loads(schema_path(name).read_text())))
+        assert found, name
+        for decl in found:
+            assert tuple(decl.get("enum", ())) == compute.MEMORY_MBYTES, name
+
 
 def test_compute_profile_and_plan(profile, lock, plan):
     assert profile.mode == "compute" and profile.memory_mbytes == 1024 and profile.timeout_secs == 600

@@ -47,8 +47,7 @@ nobody pins a build or a cap. nix-apify keeps both problems out of the consumer'
   where `maxTotalChargeUsd` does not bind, so it takes compute mode whatever its pricing model (pay-per-event
   included). `profile add --mode compute <owner/name>` locks it (owner
   checked via `GET /users/me`, else exit 4) at `harness.toml [budget] compute_unit_usd` (declared by
-  you; Apify's monthly usage endpoint reports it only optionally, for a month with usage; missing:
-  exit 2). Every run sends `memory` and `timeout`, re-checked to be bounded (exit 2) and to fit the
+  you, never read from Apify: R-P2-1, the actors spec's amendment row A1; missing: exit 2). Every run sends `memory` and `timeout`, re-checked to be bounded (exit 2) and to fit the
   per-run cap (exit 3); the projection is memory GB x timeout h x $/CU. A run re-checks the owner,
   refuses (exit 5) when the owner changed or the declared $/CU rose above the lock's,
   and always counts at the larger of its cap and its highest settled charge. The only spend bound
