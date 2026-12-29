@@ -278,6 +278,38 @@
               gitleaks dir --no-banner --redact --exit-code 1 ${self} && touch "$out"
             '';
 
+            # GOES RED WHEN: a fact with one home is restated: a probe string found in more (or fewer) than its
+            # one tracked file. R-P2-1's reason lives in the actors spec's amendment row A1 (d4-022); the
+            # superseded budget rule lives only in its amendment row (d4-033). Proves it can fail on a copy.
+            one-home =
+              let
+                # probes are split strings, so this file never carries them (as repo-kit's adultVocab)
+                cuWhy = "usage/" + "monthly";
+                homes = {
+                  ${cuWhy} = "docs/superpowers/specs/2026-12-11-nix-apify-actors-design.md";
+                  ${"projected max " + "≤ monthly cap"} = "docs/superpowers/specs/2026-12-11-nix-apify-design.md";
+                };
+              in
+              pkgs.runCommandLocal "one-home" { nativeBuildInputs = [ pkgs.gnugrep ]; } ''
+                only() { # $1 probe, $2 tree, $3 the one file -> 0 when the probe is in that file alone
+                  local -a hits=()
+                  mapfile -t hits < <(grep -rlF -- "$1" "$2" || true)
+                  [ "''${#hits[@]}" = 1 ] && [ "''${hits[0]}" = "$2/$3" ]
+                }
+                ${lib.concatStrings (
+                  lib.mapAttrsToList (probe: home: ''
+                    only ${lib.escapeShellArg probe} ${self} ${home} \
+                      || { echo "one-home: ${lib.escapeShellArg probe} must appear only in ${home}" >&2; exit 1; }
+                  '') homes
+                )}
+                cp -r ${self} t; chmod -R u+w t
+                echo ${cuWhy} >> t/README.md
+                if only ${cuWhy} t ${homes.${cuWhy}}; then
+                  echo "one-home: a restated fact passed" >&2; exit 1
+                fi
+                touch "$out"
+              '';
+
             # GOES RED WHEN: docs/cli.md differs from the built CLI's `cli spec --format md` (rendered from a
             # cwd with no harness.toml, so named nix-apify), or a drifted copy passes --check.
             cli-spec-drift = repo-kit.lib.cliSpecDrift {

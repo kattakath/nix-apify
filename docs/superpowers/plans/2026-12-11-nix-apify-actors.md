@@ -29,7 +29,7 @@
 
 ## Rulings made while planning (operator: check)
 
-- **R-P2-1** Apify reports an account's compute-unit price only optionally (`GET /v2/users/me/usage/monthly`, `ACTOR_COMPUTE_UNITS.baseUnitPriceUsd`, absent in a month with no usage), so the spec's "re-checked live like PPE prices" cannot fail closed (a warn-only cross-check is future work): the price is operator-declared in `harness.toml`, recorded in the lock, and `profile check` reports `compute_unit_usd` drift when the harness value changes. Cost if wrong: one field moves.
+- **R-P2-1** (the reason: the actors spec's amendment row A1) the price is operator-declared in `harness.toml`, recorded in the lock, and `profile check` reports `compute_unit_usd` drift when the harness value changes. Cost if wrong: one field moves.
 - **R-P2-2** Compute profiles declare `[cost] mode = "compute"`, `memory_mbytes`, `timeout_secs`; a compute profile has no `[cost] events` and no `limit` requirement (the timeout bounds cost, not items). The `limit` alias stays optional for them.
 - **R-P2-3** The first Actor's repo is `kattakath/apify-structured-data`, public, created at Task 7 behind a live yes.
 

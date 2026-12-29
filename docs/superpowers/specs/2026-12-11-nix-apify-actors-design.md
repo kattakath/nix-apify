@@ -113,9 +113,8 @@ kattakath/<first-actor repo>  from the template: the structured-data extractor
   `memory_GB × timeout_h × compute_unit_usd` and sends both `memory` and `timeout` on every run
   (server-enforced; the run is killed at the timeout).
 - **The CU price is operator-declared** (`harness.toml [budget] compute_unit_usd`, R-P2-1), recorded in
-  the lock; a declared price above the lock's refuses the run (exit 5). Apify's monthly usage endpoint
-  reports a CU price only optionally (for a month with usage), so it is never the source; a warn-only
-  cross-check against it is optional future work.
+  the lock; a declared price above the lock's refuses the run (exit 5). Why it is never read from Apify:
+  amendment row A1.
 - **A compute run counts at max(cap, charge), always** (E1): settled or not, it never counts below its
   per-run cap, so a low or preliminary `usageTotalUsd` cannot shrink the month's figure.
 - **An Actor you own runs in compute mode ALWAYS** (operator ruling 2026-12-21), whatever its pricing
@@ -156,10 +155,11 @@ The record: [`docs/decisions/NA-0001-producing-actors.md`](../../decisions/NA-00
 
 - Core: `gen-schemas` golden tests from a widget contract; `--check` red on drift; push/publish-check
   red/green fixtures (denylist hit, missing README section, unpriced event, personal-data field).
-- Template: `nix flake init -t path:<core>#actor` in a scratch dir → `nix flake check
-  --override-input nix-apify path:<core>` green (same as the consumer template check).
+- Template: `checks.actor-template-check` in `nix flake check`, and the scratch init (`nix flake init`,
+  fill, write-files, `nix flake check --override-input`) as code in the `templates` workflow (A8).
 - First Actor: unit tests on local HTML fixtures (synthetic pages with JSON-LD/microdata/OG);
-  `apify run` locally; then one capped cloud run (operator's live yes: paid).
+  offline tests and a localhost smoke test stand in for `apify run` (the SDK is not in nixpkgs: A7);
+  then one capped cloud run (operator's live yes: paid).
 
 ## 7. Left to the builder
 
@@ -190,7 +190,7 @@ disagree, this table wins. The main spec's "Amendments from the build" carries t
 
 | # | Section | Was | Now | Ruling |
 |---|---|---|---|---|
-| A1 | §5.5 CU price (review D1 / I6) | the $/CU from Apify's pricing at lock time, re-checked live like PPE prices | operator-declared in `harness.toml [budget] compute_unit_usd`, recorded in the lock; a rise refuses (5). A cross-check against Apify's monthly usage figure is optional and not built | R-P2-1 |
+| A1 | §5.5 CU price (review D1 / I6) | the $/CU from Apify's pricing at lock time, re-checked live like PPE prices | operator-declared in `harness.toml [budget] compute_unit_usd`, recorded in the lock; a rise refuses (5). Why not Apify's figure: its monthly usage endpoint (`GET /v2/users/me/usage/monthly`, `ACTOR_COMPUTE_UNITS.baseUnitPriceUsd`) reports a CU price only optionally, and only for a month with usage, so it cannot fail closed; a warn-only cross-check against it is optional and not built. This row is the one statement of R-P2-1 | R-P2-1 |
 | A2 | §5.5 settled rule (review D1 / I6) | a compute charge is settled when `usageTotalUsd` is reported | a compute run counts at max(cap, charge), settled or not; the run's bound in practice is its timeout | R-P2-2, E1 |
 | A3 | §5.3 gen-schemas (review D2) | writes the dataset schema **and the output-schema views** | writes `.actor/dataset_schema.json` only (fields plus the default `overview` view); `.actor/output_schema.json` is python-start's file, vendored verbatim | build |
 | A4 | §5.3 push-check (review D3; parked T3) | validates that every input the code reads is declared | **not implemented** (a known gap): push-check validates the input schema's shape only. Static analysis of what the code reads is out of scope for Plan 2 (T3 ruling); code later | T3 ruling |

@@ -46,6 +46,10 @@ let
   # consumer's harness.toml ([consumer].cli matches). Exported as PRJ_ROOT, as the dev shell sets it.
   # Unlike scrape-harness's envLoader, no .env* file is loaded: nix-apify reads only the ambient env
   # (the direnv shell's), so there is no second loader to trust-gate. Every refusal is exit 2.
+  # ACCEPTED TWIN (operator, 2026-12-28, fleet d3b-28): its first 6 lines match scrape-harness
+  # nix/consumer.nix envLoader, apart from the file (harness.toml vs pipeline.toml) and the exit code (2 vs 4).
+  # Kept in both because a shared repo-kit lib.checkoutRoot costs a kit release for 6 stable lines; a fix
+  # to one goes to the other in the same change.
   rootResolver = ''
     refuse() { echo "${cli} (nix run): $*" >&2; exit 2; }
     root="$(git rev-parse --show-toplevel 2>/dev/null)" \

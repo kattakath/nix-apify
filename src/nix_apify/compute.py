@@ -4,9 +4,8 @@ A private Actor run by its owner is billed as platform compute, not pay-per-even
 does not bind. The cap is the run's size instead: every run sends `memory` and `timeout` (the server kills
 it at the timeout), and the projection is memory_GB x timeout_h x compute_unit_usd. The compute-unit price
 is operator-declared (`harness.toml [budget] compute_unit_usd`, R-P2-1), recorded in the lock, and a rise
-since the lock refuses the run (exit 5). Apify's monthly usage endpoint (`GET /v2/users/me/usage/monthly`,
-`ACTOR_COMPUTE_UNITS.baseUnitPriceUsd`) can report it, optionally and only for a month with usage, so it
-cannot be the source; a warn-only cross-check against it is future work.
+since the lock refuses the run (exit 5). Why it is never read from Apify: R-P2-1 (the actors spec's
+amendment row A1).
 
 An Actor you own runs in compute mode ALWAYS, whatever its pricing model (operator ruling 2026-12-21): a
 pay-per-event price on your own Actor does not make `maxTotalChargeUsd` bind your own runs, so PPE mode

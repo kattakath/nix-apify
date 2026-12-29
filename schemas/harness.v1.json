@@ -31,7 +31,7 @@
           "exclusiveMinimum": 0
         },
         "compute_unit_usd": {
-          "description": "Your account's $ per compute unit (1 GB for 1 hour). Operator-declared here (R-P2-1); Apify's monthly usage endpoint (GET /v2/users/me/usage/monthly, ACTOR_COMPUTE_UNITS.baseUnitPriceUsd) reports it only optionally and only for a month with usage. Required by compute-mode profiles (your own Actors), recorded in their locks; a rise above a lock's value refuses its runs (exit 5).",
+          "description": "Your account's $ per compute unit (1 GB for 1 hour). Operator-declared here, never read from Apify (R-P2-1). Required by compute-mode profiles (your own Actors), recorded in their locks; a rise above a lock's value refuses its runs (exit 5).",
           "type": "number",
           "exclusiveMinimum": 0
         }
