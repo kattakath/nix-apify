@@ -6,8 +6,8 @@ name: update-flake-lock
 # rather than GITHUB_TOKEN, lives in the reusable.
 #
 # A user-owned repo does not inherit the kattakath org's CI_BOT_CLIENT_ID /
-# CI_BOT_APP_PRIVATE_KEY: set both on the repo. Until the variable is set the job is skipped
-# rather than red every week, and `lockfile-unconfigured` says so with a warning each run.
+# CI_BOT_APP_PRIVATE_KEY: set both on the repo. Until they are, every run is red (the App
+# token step fails on an empty client-id), never skipped green.
 on:
   schedule:
     - cron: "23 4 * * 1" # off the hour: GitHub delays and drops runs at :00
@@ -22,7 +22,9 @@ permissions:
 
 jobs:
   lockfile:
-    if: ${{ vars.CI_BOT_CLIENT_ID != '' }}
+    # Skip only in a fork, which has no CI App. A schedule never runs in a fork, so its empty
+    # payload runs the job; a dispatch carries repository.fork.
+    if: ${{ !github.event.repository.fork }}
     uses: kattakath/.github/.github/workflows/update-flake-lock.yml@fbaf1a31c8d211f089fbc100c9447403f82e8098 # v1.4.3
     with:
       client-id: ${{ vars.CI_BOT_CLIENT_ID }}
@@ -41,10 +43,3 @@ jobs:
     secrets:
       app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
       hc-ping-key: ${{ secrets.HC_PING_KEY }}
-
-  # The skip above is otherwise silent: a repo that never bumps flake.lock goes unnoticed.
-  lockfile-unconfigured:
-    if: ${{ vars.CI_BOT_CLIENT_ID == '' }}
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "::warning title=update-flake-lock skipped::flake.lock is not bumped. Set the CI_BOT_CLIENT_ID variable and the CI_BOT_APP_PRIVATE_KEY secret on this repository."

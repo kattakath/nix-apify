@@ -5,8 +5,8 @@ name: arm-dependabot
 # the CI App key is unreachable there; a scheduled run keeps Actions secrets.
 #
 # A user-owned repo does not inherit the kattakath org's CI_BOT_CLIENT_ID /
-# CI_BOT_APP_PRIVATE_KEY: set both on the repo. Until the variable is set the job is skipped
-# rather than red every six hours.
+# CI_BOT_APP_PRIVATE_KEY: set both on the repo. Until they are, every run is red (the App
+# token step fails on an empty client-id), never skipped green.
 on:
   schedule:
     - cron: "41 */6 * * *" # off the hour: GitHub delays and drops runs at peak
@@ -22,7 +22,9 @@ permissions:
 
 jobs:
   arm:
-    if: ${{ vars.CI_BOT_CLIENT_ID != '' }}
+    # Skip only in a fork, which has no CI App. A schedule never runs in a fork, so its empty
+    # payload runs the job; a dispatch carries repository.fork.
+    if: ${{ !github.event.repository.fork }}
     uses: kattakath/.github/.github/workflows/arm-dependabot.yml@fbaf1a31c8d211f089fbc100c9447403f82e8098 # v1.4.3
     with:
       client-id: ${{ vars.CI_BOT_CLIENT_ID }}
