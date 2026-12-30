@@ -158,39 +158,23 @@ class ApifyApi:
     def iter_builds(self, actor_id: str, page_size: int = 1000) -> Iterator[dict[str, Any]]:
         """An Actor's builds, newest first (`GET /acts/{id}/builds?desc=1`; docs.apify.com/api/v2/actors-builds-get
         names the path /actors/{id}/builds, /acts is the alias every other call here uses)."""
-        offset = 0
-        while True:
-            data = self._data(
-                "GET",
-                f"/acts/{_quote(actor_id)}/builds",
-                query={"desc": "1", "offset": str(offset), "limit": str(page_size)},
-            )
-            items = data.get("items")
-            if not isinstance(items, list) or not items:
-                return
-            yield from (i for i in items if isinstance(i, dict))
-            offset += len(items)
-            total = data.get("total")
-            if isinstance(total, int) and offset >= total:
-                return
+        return self._paged(f"/acts/{_quote(actor_id)}/builds", {"desc": "1"}, page_size)
 
     def iter_runs_started(
         self, started_after: str, started_before: str, page_size: int = 1000
     ) -> Iterator[dict[str, Any]]:
         """The token user's runs that started in [started_after, started_before], both inclusive
         (`GET /actor-runs?startedAfter=&startedBefore=`, docs.apify.com/api/v2/actor-runs-get; ISO 8601 UTC)."""
+        return self._paged(
+            "/actor-runs", {"startedAfter": started_after, "startedBefore": started_before}, page_size
+        )
+
+    def _paged(self, path: str, query: dict[str, str], page_size: int) -> Iterator[dict[str, Any]]:
+        """Every item of an offset/limit list endpoint (`data.items`, `data.total`): the one pagination loop
+        every list call here shares. Stops on an empty page, or once `offset` reaches `total`."""
         offset = 0
         while True:
-            data = self._data(
-                "GET",
-                "/actor-runs",
-                query={
-                    "startedAfter": started_after,
-                    "startedBefore": started_before,
-                    "offset": str(offset),
-                    "limit": str(page_size),
-                },
-            )
+            data = self._data("GET", path, query={**query, "offset": str(offset), "limit": str(page_size)})
             items = data.get("items")
             if not isinstance(items, list) or not items:
                 return
