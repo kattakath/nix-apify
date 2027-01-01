@@ -604,10 +604,13 @@ class RunWrapper(Hook):
         self.blocked(r, "3.11")
 
     def test_with_python3_it_runs_the_guard(self):
-        # hooks/run needs `dirname`: from the test's own PATH, since a build sandbox has no /usr/bin.
-        tools = os.path.dirname(shutil.which("dirname") or "/usr/bin/dirname")
-        r = self.entry(project=self.proj, path=f"{self.bin}:{tools}:/usr/bin:/bin")
+        r = self.entry(project=self.proj, path=f"{self.bin}:/usr/bin:/bin")
         self.asked(r)
+
+    def test_no_coreutils_still_runs_the_guard(self):
+        """PATH holds python3 and nothing else (no dirname): the wrapper still finds guard.py. It once
+        built the path with `dirname`, and without it ran "/guard.py": python's exit 1, fail-open."""
+        self.asked(self.entry(project=self.proj, path=str(self.bin)))
 
 
 # ── SubagentStop(apify-harness:profile-author) ───────────────────────────────────────────────

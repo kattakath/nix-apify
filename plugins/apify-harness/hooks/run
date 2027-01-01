@@ -18,6 +18,12 @@ command -v python3 >/dev/null 2>&1 || {
   echo "apify-harness hook: python3 not on PATH and this project has a harness.toml; failing closed" >&2
   exit 2
 }
+# guard.py's directory by parameter expansion, not `dirname`: without coreutils on PATH, dirname's
+# empty output made the path "/guard.py" and python exited 1, which lets the tool call through.
+case $0 in
+  */*) here=${0%/*} ;;
+  *) here=. ;;
+esac
 exec python3 -I -c '
 import sys
 if sys.version_info < (3, 11):
@@ -26,4 +32,4 @@ if sys.version_info < (3, 11):
 import runpy
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
-' "$(dirname "$0")/guard.py" "$@"
+' "$here/guard.py" "$@"
