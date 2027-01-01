@@ -25,7 +25,7 @@ jobs:
     # Skip only in a fork, which has no CI App. A schedule never runs in a fork, so its empty
     # payload runs the job; a dispatch carries repository.fork.
     if: ${{ !github.event.repository.fork }}
-    uses: kattakath/.github/.github/workflows/arm-dependabot.yml@fbaf1a31c8d211f089fbc100c9447403f82e8098 # v1.4.3
+    uses: kattakath/.github/.github/workflows/arm-dependabot.yml@babb91de1264dbeb47906db67f8fc7879632645c # v1.6.0
     with:
       client-id: ${{ vars.CI_BOT_CLIENT_ID }}
     secrets:
