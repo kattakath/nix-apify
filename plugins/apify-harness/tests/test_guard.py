@@ -10,6 +10,7 @@ would pass for a broken hook."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -528,8 +529,8 @@ class Harness(Hook):
         gone = self.tmp / "gone"
         gone.mkdir()
         r = subprocess.run(
-            ["/bin/sh", "-c", 'cd "$1" && /bin/rmdir "$1" && exec "$2" -I "$3" bash', "sh", str(gone), sys.executable,
-             str(GUARD)],
+            ["/bin/sh", "-c", 'cd "$1" && "$4" "$1" && exec "$2" -I "$3" bash', "sh", str(gone), sys.executable,
+             str(GUARD), shutil.which("rmdir") or "/bin/rmdir"],
             input=json.dumps({"tool_input": {"command": "ls"}}), capture_output=True, text=True, timeout=60,
             env={k: v for k, v in self.env.items() if k != "CLAUDE_PROJECT_DIR"},
         )  # fmt: skip
@@ -603,7 +604,9 @@ class RunWrapper(Hook):
         self.blocked(r, "3.11")
 
     def test_with_python3_it_runs_the_guard(self):
-        r = self.entry(project=self.proj, path=f"{self.bin}:/usr/bin:/bin")
+        # hooks/run needs `dirname`: from the test's own PATH, since a build sandbox has no /usr/bin.
+        tools = os.path.dirname(shutil.which("dirname") or "/usr/bin/dirname")
+        r = self.entry(project=self.proj, path=f"{self.bin}:{tools}:/usr/bin:/bin")
         self.asked(r)
 
 
