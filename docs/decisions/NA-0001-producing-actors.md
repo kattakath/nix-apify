@@ -15,6 +15,7 @@ A prior decision stands in the way. scrape-harness assessed three Store products
 all three: the engine as an Actor or template, a generic change-monitor, and a per-site data product. Its
 business finding was that **Store buyers pay for data, and templates have no revenue mechanism**. See
 SH-0001 (`github.com/ismailkattakath/scrape-harness`, `docs/decisions/SH-0001-dual-use-posture.md`).
+Moved 2027-01-01: scrape-harness now lives at `github.com/kattakath/scrape-harness` (the old URL redirects).
 
 What differs now: the goal is a reusable producer path serving four outcomes, not one product.
 
