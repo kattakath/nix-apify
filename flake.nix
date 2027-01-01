@@ -438,11 +438,28 @@
             # core's file is the one source; Dependabot bumps it, and this check carries the bump over.
             # Also red when the template's arm-dependabot, status-labels or update-flake-lock caller
             # differs from the core's (heartbeat-slug masked), or a mutated status-labels copy passes.
+            # The core's one `# core-only:begin` … `# core-only:end` block (promote-stable, lego-dispatch) is
+            # dropped before the compare, with trailing blank lines: the template must never carry it, nor
+            # any job it holds; a core with no block, or an unterminated one, is red.
             actor-template-ci-drift = pkgs.runCommandLocal "actor-template-ci-drift" { } ''
-              strip() { awk 'h == 0 && /^#/ { h = 1 } h == 1 && /^#/ { next } h == 1 { h = 2 } { print }' "$1"; }
-              strip ${./.github/workflows/ci.yml} > core
-              strip ${./templates/actor/.github/workflows/ci.yml} > template
+              strip() {
+                awk 'h == 0 && /^#/ { h = 1 } h == 1 && /^#/ { next } h == 1 { h = 2 }
+                     /^  # core-only:begin/ { c = 1 } c == 1 { if (/^  # core-only:end/) c = 0; next } { print }' "$1" \
+                  | awk '{ l[NR] = $0 } END { n = NR; while (n > 0 && l[n] == "") n--; for (i = 1; i <= n; i++) print l[i] }'
+              }
+              core_ci=${./.github/workflows/ci.yml}
+              template_ci=${./templates/actor/.github/workflows/ci.yml}
+              [ "$(grep -c '^  # core-only:begin' "$core_ci")" = 1 ] && [ "$(grep -c '^  # core-only:end' "$core_ci")" = 1 ] \
+                || { echo "actor-template-ci-drift: the core ci.yml needs exactly one core-only begin and end line" >&2; exit 1; }
+              if grep -n -E 'core-only|promote-stable|lego-dispatch' "$template_ci" >&2; then
+                echo "actor-template-ci-drift: templates/actor's ci.yml carries a core-only job" >&2; exit 1
+              fi
+              strip "$core_ci" > core
+              strip "$template_ci" > template
               grep -q '^jobs:' core || { echo "actor-template-ci-drift: the stripped core ci.yml has no jobs" >&2; exit 1; }
+              if grep -q -E 'promote-stable|lego-dispatch' core; then
+                echo "actor-template-ci-drift: the core-only block was not stripped" >&2; exit 1
+              fi
               cmp -s core template || {
                 echo "actor-template-ci-drift: templates/actor/.github/workflows/ci.yml differs from the core's" >&2
                 diff core template >&2 || true

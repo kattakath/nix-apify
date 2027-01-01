@@ -37,6 +37,7 @@ cannot learn from the code. README.md says what nix-apify is; `docs/cli.md` is t
   consumer's data and state roots, outside any git tree.
 - Tests are offline: the Apify API is a loopback stub. No test makes a network call or a paid run.
 - `templates/actor/.github/workflows/ci.yml` is held byte-equal to `.github/workflows/ci.yml`
-  below its header comment; change both in the same commit.
+  below its header comment and outside the core's one `# core-only:begin`/`end` block (promote-stable,
+  lego-dispatch: this repo's own, never the template's); change both in the same commit.
 - Commits and PRs carry no AI attribution (.claude/settings.json sets it; CI's no-ai-trailer
   step enforces it).

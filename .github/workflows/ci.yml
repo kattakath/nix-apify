@@ -9,8 +9,9 @@ name: ci
 #
 # Offline by construction: `nix flake check` builds the package, and pytest runs inside that build,
 # in the Nix sandbox, against a loopback stub of the Apify API (no network, no token, no paid run).
-# ONE job holds a secret: `cachix-push`, on pushes to main only (the maintainer's own commits,
-# never PR code), writes the build closure to Cachix.
+# Secrets reach only jobs gated on a push to main (the maintainer's own commits, never PR code):
+# `cachix-push` writes the build closure to Cachix, and the core-only `promote-stable` and
+# `lego-dispatch` (the fleet CI App's key) move `stable` and ring nix-config's lego-bump receiver.
 
 on:
   push:
@@ -42,7 +43,7 @@ jobs:
       - uses: ismailkattakath/repo-kit/actions/no-ai-trailer@fd47d3925f5d3d8bfd0d8291c369d5cb7c9addc7 # v1.3.0
       # `expect` holds a deliberate SECOND copy of the heavy jobs' `if:`. If they drift, gate goes red.
       - if: ${{ !cancelled() }}
-        uses: kattakath/.github/actions/gate@fbaf1a31c8d211f089fbc100c9447403f82e8098 # v1.4.3
+        uses: kattakath/.github/actions/gate@babb91de1264dbeb47906db67f8fc7879632645c # v1.6.0
         with:
           needs: ${{ toJSON(needs) }}
           expect: >-
@@ -53,14 +54,14 @@ jobs:
   gitleaks:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true'
     # The ONE shared reusable (kattakath/.github gitleaks.yml).
-    uses: kattakath/.github/.github/workflows/gitleaks.yml@fbaf1a31c8d211f089fbc100c9447403f82e8098 # v1.4.3
+    uses: kattakath/.github/.github/workflows/gitleaks.yml@babb91de1264dbeb47906db67f8fc7879632645c # v1.6.0
 
   flake-check:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.QUEUE_ENABLED != 'true'
     # The fleet's ONE flake-check (kattakath/.github nix-flake-check.yml, nix-config ADR-016), on both
     # Linux arches; all-systems-eval first evaluates every output on every declared system (darwin
     # included), then each leg builds its own system's checks, the repo-kit drift checks included.
-    uses: kattakath/.github/.github/workflows/nix-flake-check.yml@fbaf1a31c8d211f089fbc100c9447403f82e8098 # v1.4.3
+    uses: kattakath/.github/.github/workflows/nix-flake-check.yml@babb91de1264dbeb47906db67f8fc7879632645c # v1.6.0
     with:
       all-systems-eval: true
       timeout-minutes: 60
@@ -87,3 +88,29 @@ jobs:
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - name: realise the dev shell's closure (cachix-action pushes it in its post step)
         run: nix develop --command true
+
+  # core-only:begin -- promote-stable and lego-dispatch are this repository's own. checks.actor-template-ci-drift
+  # drops this block before it compares with templates/actor's copy, so no scaffolded Actor inherits them.
+  # `stable` is the last green main: consumers pin github:kattakath/nix-apify/stable.
+  # `!cancelled()` plus an explicit result, not the implicit success() (the reusable's header).
+  promote-stable:
+    if: ${{ !cancelled() && needs.gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [gate]
+    uses: kattakath/.github/.github/workflows/promote-stable.yml@babb91de1264dbeb47906db67f8fc7879632645c # v1.6.0
+    with:
+      client-id: ${{ vars.CI_BOT_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+
+  # Rings nix-config's lego-bump receiver once `stable` has moved, so the bump locks the new
+  # stable, never the old one.
+  lego-dispatch:
+    if: ${{ !cancelled() && needs.promote-stable.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [gate, promote-stable]
+    uses: kattakath/.github/.github/workflows/lego-dispatch.yml@babb91de1264dbeb47906db67f8fc7879632645c # v1.6.0
+    with:
+      client-id: ${{ vars.CI_BOT_CLIENT_ID }}
+      input-name: nix-apify
+    secrets:
+      app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+  # core-only:end
