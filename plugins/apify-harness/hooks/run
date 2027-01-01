@@ -1,0 +1,29 @@
+#!/bin/sh
+# Hook entry point.
+#
+# No harness, nothing to guard: every rule comes from the project's harness.toml (or the file
+# APIFY_HARNESS_FILE names), so a project without one exits 0 here, before python3 is needed.
+# That keeps the plugin harmless and cheap in every other project (the MCP matcher fires on every
+# MCP call) and on machines without Python 3.11+.
+#
+# With a harness, or with APIFY_HARNESS_FILE set (even to a missing file), it fails CLOSED
+# (exit 2) when python3 is missing or older than 3.11: a hook command that merely errors (127 for
+# a missing command, 1 for an old python's SyntaxError in guard.py) lets the tool call through.
+# The version check is code every python parses (2.7 and up), and it runs guard.py in the SAME
+# process, so the check costs no second interpreter start.
+if [ -z "${APIFY_HARNESS_FILE:-}" ] && [ ! -e "${CLAUDE_PROJECT_DIR:-$PWD}/harness.toml" ]; then
+  exit 0
+fi
+command -v python3 >/dev/null 2>&1 || {
+  echo "apify-harness hook: python3 not on PATH and this project has a harness.toml; failing closed" >&2
+  exit 2
+}
+exec python3 -I -c '
+import sys
+if sys.version_info < (3, 11):
+    sys.stderr.write("apify-harness hook: python3 is older than 3.11 (it has no tomllib) and this project has a harness.toml; failing closed\n")
+    sys.exit(2)
+import runpy
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$(dirname "$0")/guard.py" "$@"

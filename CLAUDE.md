@@ -12,6 +12,9 @@ cannot learn from the code. README.md says what nix-apify is; `docs/cli.md` is t
   vendors Apify's python-start at the pin in `flake.nix` (`templates/actor/UPSTREAM` lists the files).
 - `examples/example_consumer`: the one source the consumer template copies its profile, lock and
   record contract from.
+- `plugins/apify-harness` and `.claude-plugin/marketplace.json`: the Claude Code plugin (marketplace
+  `nix-apify`). `hooks/shellseg.py` is vendored from `kattakath/plugin-lib` and never edited here
+  (`checks.plugin-lib-parity`); bump the plugin's version with every change to it.
 - `docs/superpowers/`: the design specs and implementation plans; each spec's amendments table
   records where the build diverged.
 

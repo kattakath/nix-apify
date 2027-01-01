@@ -1,0 +1,57 @@
+{
+  "description": "apify-harness gates for a project with a harness.toml (none: every gate exits 0). Bash: blocks direct Apify API calls, `apify call` and token expansion, and asks before the paid / money verbs. Write: no hand-written data or state, no .jsonl in the repo. MCP: blocks Apify tools that start paid runs or pull dataset rows. From the profile-author, Write/Edit allow only an in-scope Edit ([map], [map.drop], [input.aliases]) of an existing actors/<slug>.toml; SubagentStart snapshots actors/*.toml and SubagentStop refuses any other change since. SubagentStop: the profile-author's answer must validate as profile_review.v1. `run` fails closed (exit 2) without python3 only when a harness exists; guard.py fails closed on any error or a broken harness.toml.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run bash"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run write"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*|.*__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run mcp"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "^(apify-harness:)?profile-author$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run substart"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "^(apify-harness:)?profile-author$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run subagent",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

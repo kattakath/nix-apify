@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""A stand-in for a consumer's `<cli> validate profile_review.v1 -`, installed on PATH as `widgets` (or
+`nix-apify`) by the hook cases. It reproduces the core's outcomes, measured at nix-apify 5f8bdba, chosen by
+env STUB_MODE:
+
+  valid    (default) stdin is one JSON object: exit 0, stdout `valid profile_review.v1`
+  invalid  stdin is one JSON object: exit 2, one stderr line per violation (`/actor: required`)
+  prose    the same decision as `valid`, named for the cases that send prose: the stub reads stdin and,
+           when it is not ONE JSON object, exits 2 with `error: stdin is not one JSON object`. The core
+           does not strip a ```json fence, so a fenced object fails here too (in every mode but the two
+           skew modes below): the gate's fence strip is tested for real.
+  unknown  an older core with the verb but not the contract: exit 1,
+           `error: unknown contract: profile_review.v1`
+  noverb   the pre-validate core (measured 2026-12-11): argparse rejects the verb, exit 2,
+           `widgets: error: argument command: invalid choice: 'validate' (choose from ...)`
+
+Note that noverb, invalid and prose share exit code 2: only the stderr text tells skew apart.
+If STUB_STDIN_OUT is set, the stdin it received is written there, so a case can assert what reached the
+validator.
+"""
+
+import json
+import os
+import sys
+
+VERBS = "normalize, plan, run, fetch, refresh, ledger, spend, profile, cli, spec, claude-md, validate"
+CONTRACT = "profile_review.v1"
+
+
+def main() -> int:
+    prog = os.path.basename(sys.argv[0])
+    text = sys.stdin.read()
+    if out := os.environ.get("STUB_STDIN_OUT"):
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    mode = os.environ.get("STUB_MODE", "valid")
+    if mode == "noverb":
+        old = VERBS.removesuffix(", validate")
+        print(f"usage: {prog} [-h] [--harness HARNESS] {{{old.replace(', ', ',')}}} ...", file=sys.stderr)
+        print(f"{prog}: error: argument command: invalid choice: 'validate' (choose from {old})", file=sys.stderr)
+        return 2
+    if sys.argv[1:2] != ["validate"] or len(sys.argv) != 4 or sys.argv[3] != "-":
+        print(f"stubcli: only `validate <contract> -` is stubbed, got {sys.argv[1:]}", file=sys.stderr)
+        return 64
+    if mode == "unknown" or sys.argv[2] != CONTRACT:
+        print(f"error: unknown contract: {sys.argv[2]}", file=sys.stderr)
+        return 1
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        obj = None
+    if not isinstance(obj, dict):
+        print("error: stdin is not one JSON object", file=sys.stderr)
+        return 2
+    if mode in ("valid", "prose"):
+        print(f"valid {CONTRACT}")
+        return 0
+    if mode == "invalid":
+        print("/actor: required", file=sys.stderr)
+        print("/verdict: required", file=sys.stderr)
+        return 2
+    print(f"stubcli: unknown STUB_MODE {mode!r}", file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

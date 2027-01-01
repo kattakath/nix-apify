@@ -1,0 +1,14 @@
+# Synthetic consumer harness (schema harness.v1) for the hook cases: a "widgets" catalogue.
+# token_env is NOT the default (APIFY_TOKEN) on purpose, so the cases prove the guard reads it.
+[consumer]
+cli = "widgets"
+env_prefix = "EXAMPLE"
+data_env = "EXAMPLE_DATA"
+state_env = "EXAMPLE_STATE"
+token_env = "WIDGETS_APIFY_TOKEN"
+
+[budget]
+monthly_usd = 5.0
+
+[input]
+knobs = ["query", "limit", "urls"]

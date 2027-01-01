@@ -29,6 +29,9 @@ in
     "flake.lock"
     "result"
     "result-*"
+    # The plugin moved in from kattakath/skills as-is, and hooks/shellseg.py is held byte-identical
+    # to kattakath/plugin-lib (checks.plugin-lib-parity): no formatter rewrites the plugin tree.
+    "plugins/**"
   ]
   ++ vendored;
 }

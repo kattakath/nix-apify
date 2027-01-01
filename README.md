@@ -180,6 +180,21 @@ Exit codes (a fixed table; these rows are checked against the generated referenc
 | 6 | the upstream run did not end SUCCEEDED |
 | 7 | the record filter failed closed (nothing published; plan, run and refresh check it first, before anything is paid) |
 
+## Claude Code plugin
+
+`plugins/apify-harness` (marketplace `nix-apify`, `.claude-plugin/`) holds the hooks, runbooks and
+reviewer agent for a consumer project: every rule comes from its `harness.toml`. It ships beside the CLI it
+guards, so both come from one rev. Without Nix:
+
+```
+/plugin marketplace add kattakath/nix-apify
+/plugin install apify-harness@nix-apify
+```
+
+With Nix, `packages.<system>.marketplace` is the same tree as one store path, to register as a directory
+marketplace. `checks.apify-harness-cases` runs the plugin's own suite, and `checks.plugin-lib-parity`
+holds its `hooks/shellseg.py` byte-identical to `kattakath/plugin-lib` at the locked rev.
+
 ## Decisions
 
 Decision records (MADR, series `NA-NNNN`) live in [`docs/decisions/`](docs/decisions/); start with

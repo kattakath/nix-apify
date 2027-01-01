@@ -1,0 +1,21 @@
+{
+  "$schema": "https://www.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "apify-harness",
+  "version": "1.0.11",
+  "description": "Gates, runbooks and a schema-checked reviewer agent for a project that runs Apify Store Actors through a nix-apify consumer CLI, every rule read from the project's harness.toml: no direct Apify API calls or `apify call`, no token on a command line, the operator asked before any paid run, no hand-written data or .jsonl in the repo, and no Apify MCP tool that starts paid runs or pulls dataset rows into context.",
+  "author": {
+    "name": "Ismail Kattakath"
+  },
+  "homepage": "https://github.com/kattakath/nix-apify/tree/main/plugins/apify-harness",
+  "repository": "https://github.com/kattakath/nix-apify",
+  "license": "MIT",
+  "keywords": [
+    "apify",
+    "actors",
+    "scraping",
+    "cost-caps",
+    "hooks",
+    "budget",
+    "profiles"
+  ]
+}

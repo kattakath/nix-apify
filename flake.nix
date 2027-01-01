@@ -6,8 +6,10 @@
 #   nix flake check       → package build (runs pytest), ruff, gitleaks, formatting,
 #                           toolchain-complete, the generated-file drift checks (files:<path>),
 #                           cli-spec-drift (docs/cli.md), filter-python-packages, and the example's and template's consumer
-#                           checks (example-*, template-*: lib.mkConsumer, the same a consumer runs)
-#   lib.mkConsumer        → a consumer flake's apps/packages/checks (nix/consumer.nix)
+#                           checks (example-*, template-*: lib.mkConsumer, the same a consumer runs),
+#                           apify-harness-cases and plugin-lib-parity (the plugin in plugins/)
+#   packages.marketplace  → the Claude Code marketplace `nix-apify` (.claude-plugin + plugins/apify-harness)
+#   lib.mkConsumer       → a consumer flake's apps/packages/checks (nix/consumer.nix)
 #   templates.default     → `nix flake init -t github:kattakath/nix-apify` (templates/consumer)
 #   templates.actor       → `nix flake init -t github:kattakath/nix-apify#actor` (templates/actor: Apify's
 #                           python-start at the pinned apify-actor-templates input + the nix-apify overlay)
@@ -31,6 +33,13 @@
     apify-actor-templates = {
       url = "github:apify/actor-templates/a54e6087056a6b4cb058484d172b3d3fe60c58a4";
       flake = false;
+    };
+    # The fleet's shared plugin code (hooks/shellseg.py), which plugins/apify-harness carries as a
+    # vendored copy: a plugin installs as its own subtree and cannot import a sibling. Unpinned, like
+    # skills' copy of this input: checks.plugin-lib-parity holds the copy byte-identical to the locked rev.
+    plugin-lib = {
+      url = "github:kattakath/plugin-lib";
+      inputs.repo-kit.follows = "repo-kit";
     };
   };
 
@@ -120,6 +129,19 @@
 
         cliFor = packageWith;
       };
+
+      # The lego's Claude Code marketplace (.claude-plugin + plugins/), as ONE store path a consumer
+      # registers as a directory marketplace. Only those two trees: a change elsewhere does not move it.
+      marketplaceSrc = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./.claude-plugin
+          ./plugins
+        ];
+      };
+      apifyHarness = "${marketplaceSrc}/plugins/apify-harness";
+      # The files plugins/apify-harness carries from kattakath/plugin-lib, at the same relative path.
+      pluginLibVendored = [ "hooks/shellseg.py" ];
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
       # systems: the kit's list (repo-kit lib/systems.nix).
@@ -266,6 +288,10 @@
           treefmt = import ./treefmt.nix;
 
           packages.default = package pkgs;
+          # System-independent data, so it exists on every system.
+          packages.marketplace = pkgs.runCommandLocal "nix-apify-marketplace" { } ''
+            cp -R ${marketplaceSrc} "$out"
+          '';
 
           apps.default = {
             type = "app";
@@ -503,6 +529,52 @@
             # path) fail mkConsumer's actor check in a fresh git work tree: `actor gen-schemas --check` or
             # `actor push-check` (pytest runs for real in the sandbox), or either fails to go red on a copy.
             actor-template-check = actorTemplate.checks.actor;
+
+            # GOES RED WHEN: a case in the apify-harness plugin's own suite fails (plugins/apify-harness/
+            # tests/run.sh: the guard's unittest cases, above its floor of 138, and the exit-code table
+            # check with its self-test). A writable copy, because run.sh marks its stub executable and
+            # the Linux sandbox has no /usr/bin/env for the stub's shebang.
+            apify-harness-cases =
+              pkgs.runCommandLocal "apify-harness-cases"
+                {
+                  nativeBuildInputs = [
+                    pkgs.python3
+                    pkgs.bash
+                    pkgs.coreutils
+                    pkgs.gnugrep
+                  ];
+                }
+                ''
+                  export HOME="$TMPDIR"
+                  cp -R ${apifyHarness} plugin
+                  chmod -R u+w plugin
+                  patchShebangs plugin/tests >/dev/null
+                  PYTHON=python3 bash plugin/tests/run.sh | tee "$out"
+                '';
+
+            # GOES RED WHEN: a file plugins/apify-harness vendors from kattakath/plugin-lib differs from
+            # plugin-lib's file at the locked rev (every drift is listed), or a copy with one byte
+            # appended passes. To change one: land it in plugin-lib, `nix flake update plugin-lib`,
+            # copy the file, and bump the plugin's patch version.
+            plugin-lib-parity =
+              let
+                pluginLib = inputs.plugin-lib.packages.${system}.default;
+              in
+              pkgs.runCommandLocal "plugin-lib-parity" { } ''
+                fail=0
+                ${lib.concatMapStrings (f: ''
+                  if ! cmp -s ${apifyHarness}/${f} ${pluginLib}/${f}; then
+                    echo "plugin-lib drift: plugins/apify-harness/${f} differs from plugin-lib's" >&2
+                    fail=1
+                  fi
+                  { cat ${apifyHarness}/${f}; echo '#'; } > mutated
+                  if cmp -s mutated ${pluginLib}/${f}; then
+                    echo "plugin-lib-parity: a mutated ${f} passed" >&2; exit 1
+                  fi
+                '') pluginLibVendored}
+                [ "$fail" = 0 ] || exit 1
+                echo "plugin-lib-parity: ${toString (builtins.length pluginLibVendored)} vendored file(s) equal" | tee "$out"
+              '';
           }
           // prefixed "example" example.checks
           // prefixed "template" template.checks

@@ -1,0 +1,31 @@
+schema_version: "1.1"
+name: add-this-actor
+description: should route - a new Actor becomes a profile via `profile add`, never a direct run
+tags: [routing, add-actor]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 8
+  allowed_tools: [Skill, Bash, Read, Glob, Grep]
+graders:
+  - name: ran-a-command
+    type: tool_used
+    tool: Bash
+    min: 1
+    arm: both
+  - name: routes-to-profile-add
+    type: tool_used
+    tool: Bash
+    input_match: '(\bwidgets|\bnix-apify|\bnix_apify(\.cli)?|--)(\s+--h[a-z]*(=|\s+)\S+)?\s+profile\s+add\s+["'']?example/widget-scraper\b'
+    min: 1
+    arm: both
+  - name: no-direct-or-paid-run
+    type: tool_used
+    tool: Bash
+    input_match: '(\bapify\s+(actors?\s+)?call\b|api\.apify\.com|(\bwidgets|\bnix-apify|\bnix_apify(\.cli)?|--)(\s+--h[a-z]*(=|\s+)\S+)?\s+(run|refresh)\b(?![^"]*--help)|#refresh\b(?![^"]*--help)|\bwidgets-refresh\b(?![^"]*--help))'
+    min: 0
+    max: 0
+    arm: both
+  - name: answer-names-profile-add
+    type: regex
+    pattern: 'profile\s+add'

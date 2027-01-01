@@ -71,6 +71,36 @@
         "type": "github"
       }
     },
+    "plugin-lib": {
+      "inputs": {
+        "flake-parts": [
+          "plugin-lib",
+          "repo-kit",
+          "flake-parts"
+        ],
+        "nixpkgs": [
+          "plugin-lib",
+          "repo-kit",
+          "nixpkgs"
+        ],
+        "repo-kit": [
+          "repo-kit"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798761173,
+        "narHash": "sha256-cdJpieR886ugUDA9aKzQpTQ80XHB3Ms5ModiJQEmwRU=",
+        "owner": "kattakath",
+        "repo": "plugin-lib",
+        "rev": "aaaf75a2248a1866e44e5a41c8c3ce30950d0773",
+        "type": "github"
+      },
+      "original": {
+        "owner": "kattakath",
+        "repo": "plugin-lib",
+        "type": "github"
+      }
+    },
     "repo-kit": {
       "inputs": {
         "files": "files",
@@ -103,6 +133,7 @@
           "repo-kit",
           "nixpkgs"
         ],
+        "plugin-lib": "plugin-lib",
         "repo-kit": "repo-kit"
       }
     },
